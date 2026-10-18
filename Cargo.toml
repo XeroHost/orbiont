@@ -1,6 +1,5 @@
 [workspace]
 resolver = "2"
-exclude = ["patches/tauri-plugin-updater-2.10.1"]
 members = [
   "apps/app",
   "packages/app-lib",
@@ -9,6 +8,7 @@ members = [
   "packages/path-util",
   "packages/serde-binhum",
 ]
+exclude = ["patches/tauri-plugin-updater-2.10.1"]
 
 [workspace.package]
 edition = "2024"
