@@ -165,7 +165,7 @@ fn collect_packs(
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(invalid)?;
         crate::util::archive::validate_entry(
-            entry.name(),
+            &entry.name().map_err(invalid)?,
             entry.size(),
             &mut declared,
         )
@@ -180,7 +180,7 @@ fn collect_packs(
     let mut seen = std::collections::HashSet::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(invalid)?;
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(invalid)?.into_owned();
         let relative = entry
             .enclosed_name()
             .ok_or_else(|| invalid("Unsafe archive path"))?;

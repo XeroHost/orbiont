@@ -30,14 +30,15 @@ fn stage_archive(source: &Path, parent: &str) -> crate::Result<StagedArchive> {
         let entry = reader
             .by_index(index)
             .map_err(|_| input("Invalid ZIP entry"))?;
-        archive::validate_entry(entry.name(), entry.size(), &mut total)?;
+        let name = entry.name().map_err(|error| input(error.to_string()))?;
+        archive::validate_entry(&name, entry.size(), &mut total)?;
         if entry
             .unix_mode()
             .is_some_and(|mode| mode & 0o170000 == 0o120000)
         {
             return Err(input("Archive links are unsupported"));
         }
-        if !names.insert(entry.name().trim_end_matches('/').to_lowercase()) {
+        if !names.insert(name.trim_end_matches('/').to_lowercase()) {
             return Err(input("Duplicate archive destination"));
         }
     }
@@ -48,10 +49,12 @@ fn stage_archive(source: &Path, parent: &str) -> crate::Result<StagedArchive> {
         if entry.is_dir() {
             continue;
         }
+        let entry_name =
+            entry.name().map_err(|error| input(error.to_string()))?;
         let name = if parent.is_empty() {
-            entry.name().to_string()
+            entry_name.into_owned()
         } else {
-            format!("{parent}/{}", entry.name())
+            format!("{parent}/{entry_name}")
         };
         let staged = directory.path().join(index.to_string());
         let mut output = std::fs::File::create(&staged)?;

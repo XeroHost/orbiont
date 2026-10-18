@@ -357,7 +357,11 @@ pub(crate) async fn is_optifine_binary(path: &Path) -> crate::Result<bool> {
         let Ok(archive) = zip::ZipArchive::new(file) else {
             return Ok(false);
         };
-        let found = archive.file_names().any(|name| {
+        let names = archive
+            .file_names()
+            .collect::<zip::result::ZipResult<Vec<_>>>()
+            .map_err(|error| input(error.to_string()))?;
+        let found = names.iter().any(|name| {
             name == "optifine/OptiFineTweaker.class"
                 || name == "optifine/Patcher.class"
         });

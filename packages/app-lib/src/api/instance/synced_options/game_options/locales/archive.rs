@@ -119,8 +119,10 @@ fn read_entry<R: Read + Seek>(
     limit: usize,
     budget: &mut usize,
 ) -> crate::Result<Vec<u8>> {
+    let entry_index = crate::util::archive::zip_index_for_name(archive, name)
+        .map_err(|e| input_error(e.to_string()))?;
     let mut entry = archive
-        .by_name(name)
+        .by_index(entry_index)
         .map_err(|e| input_error(e.to_string()))?;
     let limit = limit.min(*budget);
     if entry.size() > limit as u64 {
@@ -153,8 +155,11 @@ fn inspect_archive<R: Read + Seek>(
         return Err(input_error("Too many entries in locale archive"));
     }
     *entries -= archive.len();
-    let names: BTreeSet<String> =
-        archive.file_names().map(str::to_owned).collect();
+    let names: BTreeSet<String> = archive
+        .file_names()
+        .map(|name| name.map(|name| name.into_owned()))
+        .collect::<zip::result::ZipResult<_>>()
+        .map_err(|error| input_error(error.to_string()))?;
     let mut bundle = LanguageBundle {
         nested_path: nested_path.to_owned(),
         ..Default::default()
@@ -269,4 +274,65 @@ pub(super) fn checked_bytes(
         return Err(input_error("Minecraft locale resource checksum mismatch"));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn reads_nested_locale_jar_with_cp437_filename() {
+        let nested = zip_entries(&[(
+            "assets/example/lang/en_us.json",
+            br#"{"option.example":"Example"}"#,
+        )]);
+        let mut bytes = zip_entries(&[
+            (
+                "fabric.mod.json",
+                "{\"jars\":[{\"file\":\"café.jar\"}]}".as_bytes(),
+            ),
+            ("cafe.jar", &nested),
+        ]);
+        // Both filename headers use CP437 (é = 0x82), without a UTF-8 flag.
+        let offsets: Vec<_> = bytes
+            .windows(8)
+            .enumerate()
+            .filter_map(|(offset, name)| {
+                (name == b"cafe.jar").then_some(offset)
+            })
+            .collect();
+        assert_eq!(offsets.len(), 2);
+        for offset in offsets {
+            bytes[offset + 3] = 0x82;
+        }
+        let mut index = ArchiveIndex::default();
+        let mut budget = MAX_TOTAL_BYTES;
+        let mut entries = MAX_ARCHIVE_ENTRIES;
+        inspect_archive(
+            Cursor::new(bytes),
+            "",
+            0,
+            &mut budget,
+            &mut entries,
+            &mut index,
+        )
+        .unwrap();
+        let bundle = index
+            .bundles
+            .iter()
+            .find(|bundle| bundle.nested_path == "café.jar")
+            .unwrap();
+        assert_eq!(bundle.locales["en_us"]["option.example"], "Example");
+    }
 }

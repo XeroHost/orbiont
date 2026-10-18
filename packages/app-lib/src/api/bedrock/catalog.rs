@@ -32,7 +32,7 @@ fn prepare_archive_bounded(
     let mut seen = std::collections::HashSet::new();
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(invalid)?;
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(invalid)?.into_owned();
         crate::util::archive::validate_entry(&name, entry.size(), &mut total)
             .map_err(invalid)?;
         if entry.enclosed_name().is_none()

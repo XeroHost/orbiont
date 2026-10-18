@@ -290,9 +290,14 @@ async fn auto_install_java_inner(
             })?;
 
         // removes the old installation of java
-        if let Some(file) = archive.file_names().next()
+        let names = archive
+            .file_names()
+            .collect::<zip::result::ZipResult<Vec<_>>>()
+            .map_err(|error| crate::ErrorKind::InputError(error.to_string()))?;
+        if let Some(file) = names.first()
             && let Some(dir) = file.split('/').next()
         {
+            crate::util::archive::validate_archive_path(dir)?;
             let path = path.join(dir);
 
             if path.exists() {

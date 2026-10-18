@@ -111,7 +111,9 @@ fn open_archive(path: &Path) -> crate::Result<ArchiveWorld> {
         let file = zip
             .by_index(index)
             .map_err(|error| invalid(error.to_string()))?;
-        let name = file.name().trim_end_matches('/');
+        let entry_name =
+            file.name().map_err(|error| invalid(error.to_string()))?;
+        let name = entry_name.trim_end_matches('/');
         if file.is_symlink()
             || name.split('/').any(|part| !safe_component(part))
             || file.enclosed_name().is_none()
@@ -454,7 +456,9 @@ pub fn import_archive(
             .zip
             .by_index(index)
             .map_err(|error| invalid(error.to_string()))?;
-        let path = Path::new(file.name());
+        let entry_name =
+            file.name().map_err(|error| invalid(error.to_string()))?;
+        let path = Path::new(&*entry_name);
         let Ok(relative) = path.strip_prefix(&world.root) else {
             continue;
         };

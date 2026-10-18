@@ -84,6 +84,11 @@ fn inspect_content_archive<R: Read + Seek>(
 fn infer_project_type<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
 ) -> crate::Result<ProjectType> {
+    let names = archive
+        .file_names()
+        .map(|name| name.map(|name| name.into_owned()))
+        .collect::<zip::result::ZipResult<Vec<_>>>()
+        .map_err(|error| crate::ErrorKind::InputError(error.to_string()))?;
     if has_entry(archive, "fabric.mod.json")
         || has_entry(archive, "quilt.mod.json")
         || has_entry(archive, "META-INF/neoforge.mods.toml")
@@ -92,15 +97,12 @@ fn infer_project_type<R: Read + Seek>(
     {
         Ok(ProjectType::Mod)
     } else if has_entry(archive, "pack.mcmeta") {
-        if archive.file_names().any(|name| name.starts_with("data/")) {
+        if names.iter().any(|name| name.starts_with("data/")) {
             Ok(ProjectType::DataPack)
         } else {
             Ok(ProjectType::ResourcePack)
         }
-    } else if archive
-        .file_names()
-        .any(|name| name.starts_with("shaders/"))
-    {
+    } else if names.iter().any(|name| name.starts_with("shaders/")) {
         Ok(ProjectType::ShaderPack)
     } else {
         Err(crate::ErrorKind::InputError(
@@ -464,7 +466,8 @@ fn read_entry<R: Read + Seek>(
     path: &str,
     max_bytes: u64,
 ) -> Option<Vec<u8>> {
-    let entry = archive.by_name(path).ok()?;
+    let index = crate::util::archive::zip_index_for_name(archive, path).ok()?;
+    let entry = archive.by_index(index).ok()?;
     if entry.size() > max_bytes {
         return None;
     }

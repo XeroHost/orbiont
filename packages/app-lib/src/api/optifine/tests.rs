@@ -223,7 +223,7 @@ async fn official_installer_patches_client_and_repairs_corrupt_artifacts() {
         (0..archive.len())
             .map(|index| {
                 let mut file = archive.by_index(index).unwrap();
-                let name = file.name().to_owned();
+                let name = file.name().unwrap().into_owned();
                 let mut bytes = Vec::new();
                 file.read_to_end(&mut bytes).unwrap();
                 (name, bytes)

@@ -58,15 +58,15 @@ pub fn validate_import(path: &Path) -> Result<PathBuf, ImportError> {
         let mut entry = archive
             .by_index(index)
             .map_err(|_| ImportError::InvalidFile)?;
+        let name = entry.name().map_err(|_| ImportError::InvalidFile)?;
         crate::util::archive::validate_entry(
-            entry.name(),
+            &name,
             entry.size(),
             &mut declared,
         )
         .map_err(|_| ImportError::InvalidFile)?;
-        if entry.name().chars().any(char::is_control)
-            || !seen
-                .insert(entry.name().trim_end_matches('/').to_ascii_lowercase())
+        if name.chars().any(char::is_control)
+            || !seen.insert(name.trim_end_matches('/').to_ascii_lowercase())
             || entry
                 .unix_mode()
                 .is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -155,6 +155,26 @@ mod tests {
                 Ok(fs::canonicalize(path).unwrap())
             );
         }
+    }
+
+    #[test]
+    fn rejects_invalid_utf8_archive_names() {
+        use std::io::{Cursor, Write};
+        let fixture = Fixture::new();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("invalid.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"data").unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+        // Mark both headers as UTF-8 but corrupt the first filename byte.
+        let central =
+            bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        bytes[7] |= 0x08;
+        bytes[central + 9] |= 0x08;
+        bytes[30] = 0xff;
+        bytes[central + 46] = 0xff;
+        let path = fixture.file("invalid.mcpack", &bytes);
+        assert_eq!(validate_import(&path), Err(ImportError::InvalidFile));
     }
 
     #[test]

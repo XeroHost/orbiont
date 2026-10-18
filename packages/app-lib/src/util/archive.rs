@@ -88,6 +88,14 @@ pub fn preflight<R: Read + Seek>(reader: &mut R) -> crate::Result<()> {
                 "ZIP central directory variable fields exceed its range or budget",
             ));
         }
+        // A name explicitly flagged as UTF-8 must not be decoded lossily or
+        // reinterpreted as CP437 by a ZIP reader.
+        if u16::from_le_bytes([header[8], header[9]]) & 0x0800 != 0 {
+            let mut name = vec![0; length_at(28) as usize];
+            reader.read_exact(&mut name)?;
+            std::str::from_utf8(&name)
+                .map_err(|_| input("Invalid UTF-8 ZIP entry name"))?;
+        }
         reader.seek(SeekFrom::Start(position))?;
     }
     if position != central_end {
@@ -101,6 +109,24 @@ pub fn preflight<R: Read + Seek>(reader: &mut R) -> crate::Result<()> {
 pub fn preflight_file(path: &Path) -> crate::Result<()> {
     preflight(&mut std::fs::File::open(path)?)
 }
+
+/// ZIP 9 indexes raw filename bytes. Preserve decoded-name lookup for legacy
+/// CP437 entries referenced by UTF-8 manifests, without changing extraction.
+pub fn zip_index_for_name<R: Read + Seek>(
+    archive: &zip::ZipArchive<R>,
+    name: &str,
+) -> zip::result::ZipResult<usize> {
+    if let Some(index) = archive.index_for_name(name) {
+        return Ok(index);
+    }
+    for (index, candidate) in archive.file_names().enumerate() {
+        if candidate? == name {
+            return Ok(index);
+        }
+    }
+    Err(zip::result::ZipError::FileNotFound)
+}
+
 pub fn validate_archive_path(name: &str) -> crate::Result<()> {
     if name.starts_with('/') || name.contains('\\') {
         return Err(input("Invalid archive path"));
