@@ -1,10 +1,8 @@
 <script setup>
-import { BoxIcon, FolderOpenIcon, FolderSearchIcon, TrashIcon } from '@orbiont/assets'
+import { BoxIcon, FolderSearchIcon } from '@orbiont/assets'
 import {
-	Button,
 	defineMessages,
 	IconButton,
-	injectNotificationManager,
 	Input,
 	Slider,
 	Toggle,
@@ -14,20 +12,14 @@ import {
 import { open } from '@tauri-apps/plugin-dialog'
 import { ref } from 'vue'
 
-import ConfirmModalWrapper from '@/components/ui/modal/ConfirmModalWrapper.vue'
 import ContentStorageSettings from '@/components/ui/settings/instances/ContentStorageSettings.vue'
-import DiagnosticsExport from '@/components/ui/settings/instances/DiagnosticsExport.vue'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { useSettingsChanges } from '@/composables/use-settings-changes'
-import { purge_cache_types } from '@/helpers/cache.js'
 import { get, set } from '@/helpers/settings.ts'
-import { showAppDbBackupsFolder } from '@/helpers/utils.js'
 
-const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 const appSettings = useAppSettings()
 const persistedSettings = ref(await get())
-const purgeCacheConfirmModal = ref(null)
 const alwaysShowCopyDetailsFlag = 'always_show_copy_details'
 
 const draft = useSavable(
@@ -84,27 +76,6 @@ const messages = defineMessages({
 		id: 'app.settings.resource-management.app-directory.browse',
 		defaultMessage: 'Browse for an app directory',
 	},
-	appCacheTitle: {
-		id: 'app.settings.resource-management.app-cache.title',
-		defaultMessage: 'App cache',
-	},
-	purgeCache: {
-		id: 'app.settings.resource-management.app-cache.purge',
-		defaultMessage: 'Purge cache',
-	},
-	purgeCacheConfirmTitle: {
-		id: 'app.settings.resource-management.app-cache.confirm.title',
-		defaultMessage: 'Purge the app cache?',
-	},
-	purgeCacheConfirmDescription: {
-		id: 'app.settings.resource-management.app-cache.confirm.description',
-		defaultMessage: 'The app may load more slowly until the cache is rebuilt.',
-	},
-	appCacheDescription: {
-		id: 'app.settings.resource-management.app-cache.description',
-		defaultMessage:
-			'Clear cached data and download it again. The app may load more slowly until the cache is rebuilt.',
-	},
 	maximumConcurrentDownloadsTitle: {
 		id: 'app.settings.resource-management.maximum-concurrent-downloads.title',
 		defaultMessage: 'Maximum concurrent downloads',
@@ -132,56 +103,7 @@ const messages = defineMessages({
 		defaultMessage:
 			'Show the Copy details action while an install is queued or running. It is always available for failed or interrupted installs.',
 	},
-	appDatabaseBackupsTitle: {
-		id: 'app.settings.resource-management.app-database-backups.title',
-		defaultMessage: 'App database backups',
-	},
-	openBackupsFolder: {
-		id: 'app.settings.resource-management.app-database-backups.open-folder',
-		defaultMessage: 'Open backups folder',
-	},
-	appDatabaseBackupsDescription: {
-		id: 'app.settings.resource-management.app-database-backups.description',
-		defaultMessage:
-			'Backups of important app data are stored here in case you need to recover them later.',
-	},
 })
-
-async function purgeCache() {
-	await purge_cache_types([
-		'project',
-		'project_v3',
-		'version',
-		'user',
-		'team',
-		'organization',
-		'file',
-		'loader_manifest',
-		'minecraft_manifest',
-		'categories',
-		'report_types',
-		'loaders',
-		'game_versions',
-		'donation_platforms',
-		'file_hash',
-		'file_update',
-		'search_results',
-		'search_results_v3',
-	]).catch(handleError)
-}
-
-function handlePurgeCacheClick() {
-	if (appSettings.getFeatureFlag('skip_non_essential_warnings')) {
-		void purgeCache()
-		return
-	}
-
-	purgeCacheConfirmModal.value?.show()
-}
-
-async function openDbBackupsFolder() {
-	await showAppDbBackupsFolder().catch(handleError)
-}
 
 async function findLauncherDir() {
 	const newDir = await open({
@@ -199,7 +121,6 @@ async function findLauncherDir() {
 <template>
 	<div class="flex flex-col gap-6">
 		<ContentStorageSettings />
-		<DiagnosticsExport />
 		<div class="flex flex-col gap-2.5">
 			<h2 class="m-0 text-lg font-semibold text-contrast">
 				{{ formatMessage(messages.appDirectoryTitle) }}
@@ -240,28 +161,6 @@ async function findLauncherDir() {
 		</div>
 
 		<div class="flex flex-col gap-2.5">
-			<ConfirmModalWrapper
-				ref="purgeCacheConfirmModal"
-				:title="formatMessage(messages.purgeCacheConfirmTitle)"
-				:description="formatMessage(messages.purgeCacheConfirmDescription)"
-				:has-to-type="false"
-				:proceed-label="formatMessage(messages.purgeCache)"
-				:show-ad-on-close="false"
-				@proceed="purgeCache"
-			/>
-			<h2 class="m-0 text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.appCacheTitle) }}
-			</h2>
-			<Button id="purge-cache" class="w-fit" @click="handlePurgeCacheClick">
-				<TrashIcon aria-hidden="true" />
-				{{ formatMessage(messages.purgeCache) }}
-			</Button>
-			<p class="m-0 leading-tight text-secondary">
-				{{ formatMessage(messages.appCacheDescription) }}
-			</p>
-		</div>
-
-		<div class="flex flex-col gap-2.5">
 			<h2 class="m-0 text-lg font-semibold text-contrast mt-4">
 				{{ formatMessage(messages.maximumConcurrentDownloadsTitle) }}
 			</h2>
@@ -290,19 +189,6 @@ async function findLauncherDir() {
 			/>
 			<p class="m-0 leading-tight text-secondary">
 				{{ formatMessage(messages.maximumConcurrentWritesDescription) }}
-			</p>
-		</div>
-
-		<div class="flex flex-col gap-2.5">
-			<h2 class="mt-0 m-0 text-lg font-semibold text-contrast">
-				{{ formatMessage(messages.appDatabaseBackupsTitle) }}
-			</h2>
-			<Button id="open-db-backups-folder" class="w-fit" @click="openDbBackupsFolder">
-				<FolderOpenIcon aria-hidden="true" />
-				{{ formatMessage(messages.openBackupsFolder) }}
-			</Button>
-			<p class="m-0 leading-tight text-secondary">
-				{{ formatMessage(messages.appDatabaseBackupsDescription) }}
 			</p>
 		</div>
 	</div>

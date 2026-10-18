@@ -26,6 +26,8 @@ import {
 	set,
 } from '@/helpers/settings'
 
+const props = defineProps<{ section: 'java' | 'window' | 'hooks' }>()
+
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 const queryClient = useQueryClient()
@@ -36,14 +38,16 @@ type LaunchSettings = Pick<
 	launchArgs: string
 	envVars: string
 }
-type LaunchSettingsUpdate = Pick<
-	AppSettings,
-	| 'force_fullscreen'
-	| 'game_resolution'
-	| 'memory'
-	| 'hooks'
-	| 'extra_launch_args'
-	| 'custom_env_vars'
+type LaunchSettingsUpdate = Partial<
+	Pick<
+		AppSettings,
+		| 'force_fullscreen'
+		| 'game_resolution'
+		| 'memory'
+		| 'hooks'
+		| 'extra_launch_args'
+		| 'custom_env_vars'
+	>
 >
 
 const settingsQuery = useQuery(appSettingsQueryOptions())
@@ -84,27 +88,33 @@ const draft = useSavable(
 	async () => {
 		const value = settings.value
 		if (!value || !validResolution.value) throw new Error(formatMessage(invalidValueMessage))
-		await mutation.mutateAsync({
-			force_fullscreen: value.force_fullscreen,
-			game_resolution: [...value.game_resolution],
-			memory: { ...value.memory },
-			hooks: { ...value.hooks },
-			extra_launch_args: value.launchArgs.trim().split(/\s+/).filter(Boolean),
-			custom_env_vars: parseEnvVars(value.envVars),
-		})
+		const changes: LaunchSettingsUpdate = {}
+		if (props.section === 'window') {
+			changes.force_fullscreen = value.force_fullscreen
+			changes.game_resolution = [...value.game_resolution]
+		} else if (props.section === 'java') {
+			changes.memory = { ...value.memory }
+			changes.extra_launch_args = value.launchArgs.trim().split(/\s+/).filter(Boolean)
+			changes.custom_env_vars = parseEnvVars(value.envVars)
+		} else {
+			changes.hooks = { ...value.hooks }
+		}
+		await mutation.mutateAsync(changes)
 	},
 )
 const settings = computed(() => draft.current.value.settings)
-const validResolution = computed(() =>
-	settings.value?.game_resolution.every(
-		(dimension) => Number.isInteger(dimension) && dimension > 0,
-	),
+const validResolution = computed(
+	() =>
+		props.section !== 'window' ||
+		settings.value?.game_resolution.every(
+			(dimension) => Number.isInteger(dimension) && dimension > 0,
+		),
 )
 const invalidValueMessage = {
 	id: 'app.settings.game-options.validation.invalid-value',
 	defaultMessage: 'Choose a valid value.',
 }
-useSettingsChanges('launch-options', {
+useSettingsChanges(`default-launch-${props.section}`, {
 	hasChanges: () => draft.hasChanges.value,
 	getOriginal: () => draft.saved.value,
 	getModified: () => draft.changes.value,
@@ -266,7 +276,7 @@ const messages = defineMessages({
 
 <template>
 	<div v-if="settings">
-		<section class="mt-6">
+		<section v-if="section === 'window'">
 			<h2 class="m-0 text-xl font-semibold text-contrast">
 				{{ formatMessage(messages.windowSectionTitle) }}
 			</h2>
@@ -332,7 +342,7 @@ const messages = defineMessages({
 			</div>
 		</section>
 
-		<section class="mt-8 border-0 border-t border-solid border-surface-4 pt-6">
+		<section v-if="section === 'java'">
 			<h2 class="m-0 text-xl font-semibold text-contrast">
 				{{ formatMessage(messages.javaAndMemorySectionTitle) }}
 			</h2>
@@ -407,7 +417,7 @@ const messages = defineMessages({
 			</div>
 		</section>
 
-		<section class="mt-8 border-0 border-t border-solid border-surface-4 pt-6">
+		<section v-if="section === 'hooks'">
 			<h2 class="m-0 text-xl font-semibold text-contrast">
 				{{ formatMessage(messages.launchHooksSectionTitle) }}
 			</h2>

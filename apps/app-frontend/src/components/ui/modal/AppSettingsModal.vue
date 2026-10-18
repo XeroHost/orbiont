@@ -23,9 +23,12 @@ import BehaviorSettings from '@/components/ui/settings/display/BehaviorSettings.
 import FeatureFlagSettings from '@/components/ui/settings/display/FeatureFlagSettings.vue'
 import FeaturesSettings from '@/components/ui/settings/display/FeaturesSettings.vue'
 import LanguageSettings from '@/components/ui/settings/display/LanguageSettings.vue'
+import DefaultHooksSettings from '@/components/ui/settings/instances/DefaultHooksSettings.vue'
+import DefaultJavaMemorySettings from '@/components/ui/settings/instances/DefaultJavaMemorySettings.vue'
+import DefaultWindowSettings from '@/components/ui/settings/instances/DefaultWindowSettings.vue'
 import InstancesSyncedSettings from '@/components/ui/settings/instances/instances-synced-settings/index.vue'
-import JavaSettings from '@/components/ui/settings/instances/JavaSettings.vue'
 import ResourceManagementSettings from '@/components/ui/settings/instances/ResourceManagementSettings.vue'
+import TroubleshootingSettings from '@/components/ui/settings/instances/TroubleshootingSettings.vue'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { appSettingsKeys, appSettingsQueryOptions, set } from '@/helpers/settings.ts'
 import {
@@ -44,6 +47,9 @@ const RefreshCwIcon = animatedIcon('refresh')
 const Settings2Icon = animatedIcon('sliders')
 const ShieldIcon = animatedIcon('shield')
 const ToggleRightIcon = animatedIcon('toggle')
+const WindowIcon = animatedIcon('layout')
+const TerminalIcon = animatedIcon('terminal')
+const WrenchIcon = animatedIcon('wrench')
 
 // TODO: Apply COMPONENT_STRUCTURE.md here and extract out common setting option components
 const appSettings = useAppSettings()
@@ -68,9 +74,13 @@ const tabCategories = defineMessages({
 		id: 'settings.sidebar.label.account',
 		defaultMessage: 'Account',
 	},
-	instances: {
-		id: 'app.settings.sidebar.label.instances',
-		defaultMessage: 'Instances',
+	instanceDefaults: {
+		id: 'app.settings.sidebar.label.instance-defaults',
+		defaultMessage: 'Instance defaults',
+	},
+	system: {
+		id: 'app.settings.sidebar.label.system',
+		defaultMessage: 'System',
 	},
 })
 
@@ -129,30 +139,57 @@ const tabs = [
 	},
 	{
 		name: defineMessage({
-			id: 'app.settings.tabs.synced-options',
-			defaultMessage: 'Synced settings',
+			id: 'app.settings.default-instance-options.java-and-memory.title',
+			defaultMessage: 'Java and memory',
 		}),
-		category: tabCategories.instances,
+		category: tabCategories.instanceDefaults,
+		icon: CoffeeIcon,
+		content: DefaultJavaMemorySettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.default-instance-options.window.title',
+			defaultMessage: 'Window',
+		}),
+		category: tabCategories.instanceDefaults,
+		icon: WindowIcon,
+		content: DefaultWindowSettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.default-instance-options.launch-hooks.title',
+			defaultMessage: 'Launch hooks',
+		}),
+		category: tabCategories.instanceDefaults,
+		icon: TerminalIcon,
+		content: DefaultHooksSettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.tabs.syncing',
+			defaultMessage: 'Syncing',
+		}),
+		category: tabCategories.instanceDefaults,
 		icon: RefreshCwIcon,
 		content: InstancesSyncedSettings,
 	},
 	{
 		name: defineMessage({
-			id: 'app.settings.tabs.java-installations',
-			defaultMessage: 'Java installations',
+			id: 'app.settings.tabs.resources',
+			defaultMessage: 'Resources',
 		}),
-		category: tabCategories.instances,
-		icon: CoffeeIcon,
-		content: JavaSettings,
+		category: tabCategories.system,
+		icon: MicrochipIcon,
+		content: ResourceManagementSettings,
 	},
 	{
 		name: defineMessage({
-			id: 'app.settings.tabs.resource-management',
-			defaultMessage: 'Resource management',
+			id: 'app.settings.tabs.troubleshooting',
+			defaultMessage: 'Troubleshooting',
 		}),
-		category: tabCategories.instances,
-		icon: MicrochipIcon,
-		content: ResourceManagementSettings,
+		category: tabCategories.system,
+		icon: WrenchIcon,
+		content: TroubleshootingSettings,
 	},
 ]
 
@@ -309,7 +346,7 @@ const messages = defineMessages({
 	<TabbedModal
 		ref="modal"
 		:tabs="availableTabs"
-		:width="'min(928px, calc(95vw - 10rem))'"
+		:width="'min(960px, 95vw)'"
 		:before-hide="canLeaveCurrentTab"
 		:before-tab-change="canLeaveCurrentTab"
 		:floating-action-bar-shown="hasUnsavedChanges"
@@ -332,14 +369,12 @@ const messages = defineMessages({
 			/>
 		</template>
 		<template #footer>
-			<div class="mt-auto text-secondary text-sm">
-				<div class="mb-3">
-					<template v-if="progress > 0 && progress < 1">
-						<p class="m-0 mb-2">
-							{{ formatMessage(messages.downloading, { version: downloadingVersion }) }}
-						</p>
-						<ProgressBar :progress="progress" />
-					</template>
+			<div class="mt-auto shrink-0 pt-2 text-secondary text-sm">
+				<div v-if="progress > 0 && progress < 1" class="mb-3">
+					<p class="m-0 mb-2">
+						{{ formatMessage(messages.downloading, { version: downloadingVersion }) }}
+					</p>
+					<ProgressBar :progress="progress" />
 				</div>
 				<p v-if="appSettings.devMode" class="text-brand font-semibold m-0 mb-2">
 					{{ formatMessage(developerModeEnabled) }}

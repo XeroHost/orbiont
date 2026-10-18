@@ -6,6 +6,8 @@
 					:src="image.thumbnail"
 					:alt="image.title || formatMessage(messages.galleryImageFallback)"
 					class="gallery-image"
+					loading="lazy"
+					decoding="async"
 				/>
 				<span v-if="image.youtubeVideoId" class="gallery-play" aria-hidden="true"
 					><PlayIcon
@@ -95,7 +97,7 @@ const expandImage = (index) => {
 <style scoped lang="scss">
 .gallery {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
 	width: 100%;
 	gap: 1rem;
 }
@@ -109,6 +111,11 @@ const expandImage = (index) => {
 
 	.gallery-preview {
 		position: relative;
+		display: block;
+		width: 100%;
+		aspect-ratio: 2 / 1;
+		overflow: hidden;
+		flex-shrink: 0;
 		padding: 0;
 		border: 0;
 		background: transparent;
@@ -133,8 +140,9 @@ const expandImage = (index) => {
 	}
 
 	.gallery-image {
+		display: block;
 		width: 100%;
-		aspect-ratio: 2/1;
+		height: 100%;
 		object-fit: cover;
 		object-position: center;
 	}
