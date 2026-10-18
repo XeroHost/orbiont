@@ -197,3 +197,15 @@ test('preflight displays dependency errors and canceled validation cannot submit
 	assert.equal(await result, false)
 	assert.equal(pending.validationError.value, null)
 })
+
+test('preflight displays the message serialized by native IPC instead of object coercion', async () => {
+	const { useUpdateAllValidation } = evaluate(
+		'../../../packages/ui/src/components/modal/update-all-modal/use-update-all-validation.ts',
+		{ vue },
+	)
+	const validation = useUpdateAllValidation(() => async () => {
+		throw { field_name: 'Theseus', message: 'Required dependency cannot be resolved' }
+	})
+	assert.equal(await validation.run([]), false)
+	assert.equal(validation.validationError.value, 'Required dependency cannot be resolved')
+})

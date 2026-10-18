@@ -775,10 +775,11 @@ async fn dependency_closure(
                 .filter(|_| dependency.version_id.is_none())
                 .cloned();
             let dependency_version = if let Some(installed) = installed {
-                Some(installed)
+                installed
             } else {
-                resolve_dependency_version(
+                let Some(resolved) = resolve_dependency_version(
                     dependency,
+                    &version,
                     content_set,
                     pool,
                     semaphore,
@@ -786,12 +787,13 @@ async fn dependency_closure(
                     &mut project_versions_cache,
                 )
                 .await?
-            }
-            .ok_or_else(|| {
-                crate::state::content_store::input(
-                    "Required dependency cannot be resolved for this instance",
-                )
-            })?;
+                else {
+                    // Universal releases can declare separate dependencies for
+                    // each loader. The resolver only omits a proven other-loader branch.
+                    continue;
+                };
+                resolved
+            };
             validate_resolved_dependency(
                 dependency,
                 &dependency_version,
@@ -860,19 +862,7 @@ fn validate_resolved_dependency(
     planned: &HashMap<String, Version>,
     resolved: &HashMap<String, ResolvedDependency>,
 ) -> crate::Result<()> {
-    if dependency
-        .project_id
-        .as_deref()
-        .is_some_and(|id| id != version.project_id)
-        || dependency
-            .version_id
-            .as_deref()
-            .is_some_and(|id| id != version.id)
-    {
-        return Err(crate::state::content_store::input(
-            "Required dependency identity does not match the resolved version",
-        ));
-    }
+    validate_dependency_identity(dependency, version)?;
     if !is_dependency_version_compatible(version, content_set) {
         return Err(crate::state::content_store::input(
             "Required dependency is incompatible with this game version or loader",
@@ -892,6 +882,26 @@ fn validate_resolved_dependency(
     Ok(())
 }
 
+fn validate_dependency_identity(
+    dependency: &Dependency,
+    version: &Version,
+) -> crate::Result<()> {
+    if dependency
+        .project_id
+        .as_deref()
+        .is_some_and(|id| id != version.project_id)
+        || dependency
+            .version_id
+            .as_deref()
+            .is_some_and(|id| id != version.id)
+    {
+        return Err(crate::state::content_store::input(
+            "Required dependency identity does not match the resolved version",
+        ));
+    }
+    Ok(())
+}
+
 fn is_required_dependency(
     dependency: &Dependency,
     content_set: &ContentSet,
@@ -901,21 +911,47 @@ fn is_required_dependency(
             && content_set.loader.as_str() == "quilt")
 }
 
+#[allow(clippy::too_many_arguments)] // Parent loader context plus the two resolution caches.
 async fn resolve_dependency_version(
     dependency: &Dependency,
+    parent: &Version,
     content_set: &ContentSet,
     pool: &sqlx::SqlitePool,
     semaphore: &crate::util::fetch::FetchSemaphore,
     version_cache: &mut HashMap<String, Option<Version>>,
     project_versions_cache: &mut HashMap<String, Option<Vec<Version>>>,
 ) -> crate::Result<Option<Version>> {
+    let unresolved = || {
+        crate::state::content_store::input(format!(
+            "Required dependency {} of {} cannot be resolved for Minecraft {} ({})",
+            dependency
+                .project_id
+                .as_deref()
+                .or(dependency.version_id.as_deref())
+                .unwrap_or("unknown"),
+            parent.name,
+            content_set.game_version,
+            content_set.loader.as_str(),
+        ))
+    };
     if let Some(version_id) = &dependency.version_id {
-        return cached_version(version_id, version_cache, pool, semaphore)
-            .await;
+        let version =
+            cached_version(version_id, version_cache, pool, semaphore)
+                .await?
+                .ok_or_else(unresolved)?;
+        validate_dependency_identity(dependency, &version)?;
+        if is_other_loader_dependency(
+            std::slice::from_ref(&version),
+            parent,
+            content_set,
+        ) {
+            return Ok(None);
+        }
+        return Ok(Some(version));
     }
 
     let Some(project_id) = &dependency.project_id else {
-        return Ok(None);
+        return Err(unresolved());
     };
     let Some(mut versions) = cached_project_versions(
         project_id,
@@ -925,12 +961,51 @@ async fn resolve_dependency_version(
     )
     .await?
     else {
-        return Ok(None);
+        return Err(unresolved());
     };
 
     versions.sort_by_key(|version| Reverse(version.date_published));
 
-    Ok(find_preferred_dependency_version(&versions, content_set))
+    if let Some(version) =
+        find_preferred_dependency_version(&versions, content_set)
+    {
+        return Ok(Some(version));
+    }
+    for version in &versions {
+        validate_dependency_identity(dependency, version)?;
+    }
+    if is_other_loader_dependency(&versions, parent, content_set) {
+        return Ok(None);
+    }
+    Err(unresolved())
+}
+
+/// Only skip dependencies known to belong to another branch of a universal mod.
+/// Missing versions, unknown loader metadata and target-loader projects with no
+/// matching game version remain errors rather than silently losing dependencies.
+fn is_other_loader_dependency(
+    versions: &[Version],
+    parent: &Version,
+    content_set: &ContentSet,
+) -> bool {
+    let target = content_set.loader.as_str();
+    parent.loaders.iter().any(|loader| loader == target)
+        && versions.iter().all(|version| {
+            !version.loaders.is_empty()
+                && !version
+                    .loaders
+                    .iter()
+                    .any(|loader| loader == target || loader == "datapack")
+        })
+        && versions.iter().any(|version| {
+            version.game_versions.contains(&content_set.game_version)
+                && version.loaders.iter().any(|loader| {
+                    loader != target
+                        && crate::state::ModLoader::from_string(loader).as_str()
+                            != "vanilla"
+                        && parent.loaders.contains(loader)
+                })
+        })
 }
 
 async fn cached_version(
@@ -1140,6 +1215,183 @@ mod upstream_content_tests {
     }
     fn version(id: &str, date: &str) -> Version {
         serde_json::from_value(serde_json::json!({"id":id,"project_id":"original","author_id":"fixture","featured":false,"name":id,"version_number":id,"changelog_url":null,"date_published":date,"downloads":0,"version_type":"release","files":[],"dependencies":[],"game_versions":["1.20.1"],"loaders":["fabric"]})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn universal_bulk_updates_respect_loader_dependencies_and_identity() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE cache (id TEXT NOT NULL, data_type TEXT NOT NULL, data BLOB, alias TEXT, expires INTEGER NOT NULL)").execute(&pool).await.unwrap();
+        let set = ContentSet {
+            id: "set".into(),
+            instance_id: "instance".into(),
+            name: "fixture".into(),
+            source_kind: ContentSourceKind::Local,
+            status: crate::state::ContentSetStatus::Available,
+            game_version: "26.3".into(),
+            protocol_version: None,
+            loader: crate::state::ModLoader::Fabric,
+            loader_version: None,
+            created: chrono::Utc::now(),
+            modified: chrono::Utc::now(),
+        };
+        let fixture = |id: &str, project: &str, loaders: &[&str]| {
+            let mut v = version(id, "2026-10-01T00:00:00Z");
+            v.project_id = project.into();
+            v.game_versions = vec!["26.3".into()];
+            v.loaders = loaders.iter().map(|loader| (*loader).into()).collect();
+            v.files.push(crate::state::VersionFile {
+                hashes: HashMap::new(),
+                url: "https://fixture.invalid/content.jar".into(),
+                filename: format!("{id}.jar"),
+                primary: true,
+                size: 12,
+                file_type: None,
+            });
+            v
+        };
+        let mut zoomify =
+            fixture("zoom-new", "zoomify", &["fabric", "neoforge"]);
+        let fabric_kotlin =
+            fixture("fabric-kotlin-new", "fabric-kotlin", &["fabric"]);
+        let neo_kotlin = fixture("neo-kotlin-new", "neo-kotlin", &["neoforge"]);
+        for project in ["fabric-kotlin", "neo-kotlin"] {
+            zoomify.dependencies.push(Dependency {
+                project_id: Some(project.into()),
+                version_id: None,
+                file_name: None,
+                dependency_type: DependencyType::Required,
+            });
+        }
+        sqlx::query("INSERT INTO cache VALUES (?, 'project_versions', ?, NULL, ?)")
+            .bind("neo-kotlin")
+            .bind(serde_json::json!({"project_id":"neo-kotlin","versions":[neo_kotlin]}).to_string())
+            .bind(chrono::Utc::now().timestamp() + 3600)
+            .execute(&pool).await.unwrap();
+        let semaphore =
+            crate::util::fetch::FetchSemaphore(tokio::sync::Semaphore::new(1));
+        let roots = vec![zoomify.clone(), fabric_kotlin.clone()];
+        let plan = dependency_closure(roots, &set, &pool, &semaphore)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO cache VALUES (?, 'version', ?, NULL, ?)")
+            .bind(&neo_kotlin.id)
+            .bind(serde_json::to_string(&neo_kotlin).unwrap())
+            .bind(chrono::Utc::now().timestamp() + 3600)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(plan["fabric-kotlin"].version_id, "fabric-kotlin-new");
+        assert!(!plan.contains_key("neo-kotlin"));
+
+        zoomify.dependencies = vec![Dependency {
+            project_id: Some("fabric-kotlin".into()),
+            version_id: Some(neo_kotlin.id.clone()),
+            file_name: None,
+            dependency_type: DependencyType::Required,
+        }];
+        assert!(
+            dependency_closure(
+                vec![zoomify.clone(), fabric_kotlin.clone()],
+                &set,
+                &pool,
+                &semaphore
+            )
+            .await
+            .is_err()
+        );
+        zoomify.dependencies[0].project_id = Some("neo-kotlin".into());
+        assert!(
+            dependency_closure(
+                vec![zoomify.clone(), fabric_kotlin.clone()],
+                &set,
+                &pool,
+                &semaphore
+            )
+            .await
+            .is_ok()
+        );
+
+        // A cached response with the wrong ID must not bypass the pinned-version guard.
+        let dependency = Dependency {
+            version_id: Some("wrong-key".into()),
+            ..zoomify.dependencies[0].clone()
+        };
+        let mut version_cache =
+            HashMap::from([("wrong-key".into(), Some(neo_kotlin.clone()))]);
+        assert!(
+            resolve_dependency_version(
+                &dependency,
+                &zoomify,
+                &set,
+                &pool,
+                &semaphore,
+                &mut version_cache,
+                &mut HashMap::new()
+            )
+            .await
+            .is_err()
+        );
+
+        let mut wrong_game = fabric_kotlin.clone();
+        wrong_game.game_versions = vec!["26.2".into()];
+        assert!(!is_other_loader_dependency(
+            &[neo_kotlin.clone(), wrong_game.clone()],
+            &zoomify,
+            &set
+        ));
+        wrong_game.loaders = vec!["datapack".into()];
+        assert!(!is_other_loader_dependency(
+            &[neo_kotlin.clone(), wrong_game],
+            &zoomify,
+            &set
+        ));
+        let mut unknown = neo_kotlin.clone();
+        unknown.loaders.clear();
+        assert!(!is_other_loader_dependency(
+            &[neo_kotlin.clone(), unknown],
+            &zoomify,
+            &set
+        ));
+        assert!(!is_other_loader_dependency(&[], &zoomify, &set));
+
+        let dependency = Dependency {
+            version_id: None,
+            ..zoomify.dependencies[0].clone()
+        };
+        let mut foreign = neo_kotlin;
+        foreign.project_id = "foreign-project".into();
+        let mut project_cache =
+            HashMap::from([("neo-kotlin".into(), Some(vec![foreign]))]);
+        assert!(
+            resolve_dependency_version(
+                &dependency,
+                &zoomify,
+                &set,
+                &pool,
+                &semaphore,
+                &mut HashMap::new(),
+                &mut project_cache
+            )
+            .await
+            .is_err()
+        );
+
+        // A single-loader project declaring the wrong loader is still invalid.
+        zoomify.loaders = vec!["fabric".into()];
+        assert!(
+            dependency_closure(
+                vec![zoomify, fabric_kotlin],
+                &set,
+                &pool,
+                &semaphore
+            )
+            .await
+            .is_err()
+        );
     }
     #[test]
     fn duplicate_selection_uses_newest_version_and_enabled_path_only() {

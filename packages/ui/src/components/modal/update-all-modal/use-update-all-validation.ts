@@ -21,8 +21,16 @@ export function useUpdateAllValidation(
 			await validate()?.(selections)
 			return current === request
 		} catch (error) {
-			if (current === request)
-				validationError.value = error instanceof Error ? error.message : String(error)
+			if (current === request) {
+				// Native IPC rejects with a serialized { field_name, message }, not an Error.
+				validationError.value =
+					typeof error === 'object' &&
+					error !== null &&
+					'message' in error &&
+					typeof error.message === 'string'
+						? error.message
+						: String(error)
+			}
 			return false
 		} finally {
 			if (current === request) validating.value = false
