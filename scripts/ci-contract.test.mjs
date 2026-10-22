@@ -82,6 +82,14 @@ test('security, Bedrock and GLib jobs survive; Cargo runs serially', () => {
 	for (const name of ['app', 'app-lib', 'daedalus'])
 		assert.ok(pkg.scripts['ci:js'].includes(`--filter=!@orbiont/${name}`))
 })
+test('locale catalogs must be extracted and free of stale translations', () => {
+	const run = Object.values(ci.jobs)
+		.flatMap((job) => job.steps || [])
+		.map((step) => step.run || '')
+		.join('\n')
+	assert.ok(run.includes('pnpm turbo run intl:extract --force'))
+	assert.ok(run.includes('i18n-icu-contract prune-local --check'))
+})
 test('universal collection requires both unsigned architectures with identical build inputs', () => {
 	const expected = {
 		sha: gate.sha,

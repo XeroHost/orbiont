@@ -3080,9 +3080,6 @@
   "app.settings.resource-management.app-cache.description": {
     "message": "캐시된 데이터를 지우고 다시 다운로드합니다. 캐시가 다시 만들어질 때까지 앱 로딩이 느려질 수 있습니다."
   },
-  "app.settings.resource-management.app-cache.purge": {
-    "message": "캐시 비우기"
-  },
   "app.settings.resource-management.app-cache.title": {
     "message": "앱 캐시"
   },
@@ -3191,8 +3188,11 @@
   "app.settings.resource-management.store.verified": {
     "message": "확인 완료"
   },
-  "app.settings.sidebar.label.instances": {
-    "message": "인스턴스"
+  "app.settings.sidebar.label.instance-defaults": {
+    "message": "인스턴스 기본값"
+  },
+  "app.settings.sidebar.label.system": {
+    "message": "시스템"
   },
   "app.settings.synced-options.choose-sync-source.command-history-description": {
     "message": "명령 기록을 복사할 인스턴스를 선택하세요. 이 기록은 최초 동기화에만 사용되며, 이후에는 어느 인스턴스에서든 편집할 수 있습니다."
@@ -3425,20 +3425,23 @@
   "app.settings.tabs.features": {
     "message": "기능"
   },
-  "app.settings.tabs.java-installations": {
-    "message": "Java 설치"
-  },
   "app.settings.tabs.language": {
     "message": "언어"
   },
   "app.settings.tabs.privacy": {
     "message": "개인정보"
   },
-  "app.settings.tabs.resource-management": {
-    "message": "리소스 관리"
+  "app.settings.tabs.resources": {
+    "message": "리소스"
   },
-  "app.settings.tabs.synced-options": {
-    "message": "동기화 설정"
+  "app.settings.tabs.syncing": {
+    "message": "동기화"
+  },
+  "app.settings.tabs.troubleshooting": {
+    "message": "문제 해결"
+  },
+  "app.settings.troubleshooting.clear-cache": {
+    "message": "캐시 비우기"
   },
   "app.sidebar.advertising.label": {
     "message": "광고"

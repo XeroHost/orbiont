@@ -254,6 +254,8 @@ jobs:
         run: |
           pnpm turbo run intl:extract --force
           git diff --exit-code --color */*/src/locales/*/index.json
+          # Translations of renamed or removed messages must be pruned.
+          pnpm scripts i18n-icu-contract prune-local --check
 
   javascript:
     name: JavaScript checks

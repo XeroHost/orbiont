@@ -3080,9 +3080,6 @@
   "app.settings.resource-management.app-cache.description": {
     "message": "キャッシュされたデータを消去し、再度ダウンロードします。キャッシュが再構築されるまで、アプリの読み込みが遅くなる場合があります。"
   },
-  "app.settings.resource-management.app-cache.purge": {
-    "message": "キャッシュを破棄"
-  },
   "app.settings.resource-management.app-cache.title": {
     "message": "アプリのキャッシュ"
   },
@@ -3191,8 +3188,11 @@
   "app.settings.resource-management.store.verified": {
     "message": "検証が完了しました"
   },
-  "app.settings.sidebar.label.instances": {
-    "message": "インスタンス"
+  "app.settings.sidebar.label.instance-defaults": {
+    "message": "インスタンスの既定値"
+  },
+  "app.settings.sidebar.label.system": {
+    "message": "システム"
   },
   "app.settings.synced-options.choose-sync-source.command-history-description": {
     "message": "コマンド履歴をどのインスタンスからコピーするかを選択します。この履歴は初回の同期にのみ使用され、以降はどのインスタンスからでも編集できます。"
@@ -3425,20 +3425,23 @@
   "app.settings.tabs.features": {
     "message": "機能"
   },
-  "app.settings.tabs.java-installations": {
-    "message": "Javaのインストール設定"
-  },
   "app.settings.tabs.language": {
     "message": "言語設定"
   },
   "app.settings.tabs.privacy": {
     "message": "プライバシー設定"
   },
-  "app.settings.tabs.resource-management": {
-    "message": "リソース管理"
+  "app.settings.tabs.resources": {
+    "message": "リソース"
   },
-  "app.settings.tabs.synced-options": {
-    "message": "同期済みの設定"
+  "app.settings.tabs.syncing": {
+    "message": "同期"
+  },
+  "app.settings.tabs.troubleshooting": {
+    "message": "トラブルシューティング"
+  },
+  "app.settings.troubleshooting.clear-cache": {
+    "message": "キャッシュを削除"
   },
   "app.sidebar.advertising.label": {
     "message": "広告"

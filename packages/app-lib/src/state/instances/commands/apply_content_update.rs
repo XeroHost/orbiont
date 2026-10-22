@@ -992,20 +992,24 @@ fn is_other_loader_dependency(
     parent.loaders.iter().any(|loader| loader == target)
         && versions.iter().all(|version| {
             !version.loaders.is_empty()
-                && !version
-                    .loaders
-                    .iter()
-                    .any(|loader| loader == target || loader == "datapack")
+                && !version.loaders.iter().any(|loader| {
+                    loads_on_target(loader, target) || loader == "datapack"
+                })
         })
         && versions.iter().any(|version| {
             version.game_versions.contains(&content_set.game_version)
                 && version.loaders.iter().any(|loader| {
-                    loader != target
+                    !loads_on_target(loader, target)
                         && crate::state::ModLoader::from_string(loader).as_str()
                             != "vanilla"
                         && parent.loaders.contains(loader)
                 })
         })
+}
+
+/// Quilt runs Fabric mods, so a Fabric build is never another loader's branch there.
+fn loads_on_target(loader: &str, target: &str) -> bool {
+    loader == target || (target == "quilt" && loader == "fabric")
 }
 
 async fn cached_version(
@@ -1213,6 +1217,38 @@ mod upstream_content_tests {
         assert_eq!(installed.project_id.as_deref(), Some("original"));
         assert_eq!(installed.version_id, None);
     }
+    #[test]
+    fn quilt_keeps_fabric_only_dependencies_of_universal_mods() {
+        let set = ContentSet {
+            id: "set".into(),
+            instance_id: "instance".into(),
+            name: "fixture".into(),
+            source_kind: ContentSourceKind::Local,
+            status: crate::state::ContentSetStatus::Available,
+            game_version: "1.20.1".into(),
+            protocol_version: None,
+            loader: crate::state::ModLoader::Quilt,
+            loader_version: None,
+            created: chrono::Utc::now(),
+            modified: chrono::Utc::now(),
+        };
+        let mut parent = version("parent", "2026-10-01T00:00:00Z");
+        parent.loaders =
+            vec!["fabric".into(), "quilt".into(), "neoforge".into()];
+        // Quilt loads Fabric builds, so this dependency must not be dropped.
+        let fabric_only = version("fabric-only", "2026-10-01T00:00:00Z");
+        assert!(!is_other_loader_dependency(
+            std::slice::from_ref(&fabric_only),
+            &parent,
+            &set
+        ));
+        // A NeoForge-only branch still belongs to another loader.
+        let mut neoforge_only =
+            version("neoforge-only", "2026-10-01T00:00:00Z");
+        neoforge_only.loaders = vec!["neoforge".into()];
+        assert!(is_other_loader_dependency(&[neoforge_only], &parent, &set));
+    }
+
     fn version(id: &str, date: &str) -> Version {
         serde_json::from_value(serde_json::json!({"id":id,"project_id":"original","author_id":"fixture","featured":false,"name":id,"version_number":id,"changelog_url":null,"date_published":date,"downloads":0,"version_type":"release","files":[],"dependencies":[],"game_versions":["1.20.1"],"loaders":["fabric"]})).unwrap()
     }
