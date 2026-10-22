@@ -2,6 +2,9 @@ packages:
   - 'apps/*'
   - 'packages/*'
 minimumReleaseAge: 10080 # 7 days
-# Reviewed security patch for GHSA-68fv-2mgg-jv7q; keep the age gate for all other packages.
+# Reviewed security patches; keep the age gate for all other packages.
 minimumReleaseAgeExclude:
+  # GHSA-68fv-2mgg-jv7q
   - source-map-js@1.2.2
+  # GHSA-gfr2-rv44-r23c; same maintainer, parser-only diff, no new scripts or dependencies.
+  - markdown-it@14.3.3
