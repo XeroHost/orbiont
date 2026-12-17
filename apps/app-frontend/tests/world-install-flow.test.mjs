@@ -25,6 +25,8 @@ function fixture({
 	failedCreation = false,
 } = {}) {
 	const calls = []
+	let instanceEventHandler = () => {}
+	const emitInstanceEvent = (payload) => instanceEventHandler(payload)
 	const project = {
 		id: 'cf-world',
 		project_type: type,
@@ -99,6 +101,13 @@ function fixture({
 				get_install_candidates: async () => [{ ...instance, installed: false, compatible: true }],
 				install_project_with_dependencies: async (id, request) => {
 					calls.push(['dependencies', id, request])
+					queueMicrotask(() =>
+						emitInstanceEvent({
+							event: 'content_install_finished',
+							instance_id: id,
+							project_ids: [request.project_id],
+						}),
+					)
 					return { primary: { project_id: project.id, version_id: version.id }, dependencies: [] }
 				},
 				add_project_from_version: async () => {
@@ -120,7 +129,12 @@ function fixture({
 	const context = scope.run(() =>
 		module.createContentInstall({
 			router: { push: async () => {} },
-			appEvents: { on: () => () => {} },
+			appEvents: {
+				on: (event, handler) => {
+					if (event === 'instance') instanceEventHandler = handler
+					return () => {}
+				},
+			},
 			handleError: (error) => calls.push(['error', error.message]),
 		}),
 	)

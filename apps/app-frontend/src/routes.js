@@ -1,14 +1,20 @@
 import { createRouter, createWebHistory } from 'vue-router'
+
+import { createViewportScrollRestore } from '@/app/runtime/use-viewport-scroll-restore'
+
 /**
  * Loads each page when its route is visited.
  */
-export default new createRouter({
+const router = createRouter({
 	history: createWebHistory(),
 	routes: [
 		{
 			path: '/',
 			name: 'Home',
 			component: () => import('@/pages/Index.vue'),
+			meta: {
+				manualScroll: true,
+			},
 		},
 		{
 			path: '/bedrock',
@@ -23,6 +29,9 @@ export default new createRouter({
 			path: '/browse/:projectType',
 			name: 'Discover content',
 			component: () => import('@/pages/Browse.vue'),
+			meta: {
+				saveScroll: true,
+			},
 		},
 		{
 			path: '/skins',
@@ -92,11 +101,17 @@ export default new createRouter({
 					path: '',
 					name: 'InstanceContent',
 					component: () => import('@/pages/instance/content/index.vue'),
+					meta: {
+						saveScroll: true,
+					},
 				},
 				{
 					path: 'projects/:type',
 					name: 'InstanceContentFilter',
 					component: () => import('@/pages/instance/content/index.vue'),
+					meta: {
+						saveScroll: true,
+					},
 				},
 				{
 					path: 'files',
@@ -121,13 +136,10 @@ export default new createRouter({
 	],
 	linkActiveClass: 'router-link-active',
 	linkExactActiveClass: 'router-link-exact-active',
-	scrollBehavior(to, from) {
-		if (to.path === from.path || to.name === 'Home') return
-		// Sometimes Vue's scroll behavior is not working as expected, so we need to manually scroll to top (especially on Linux)
-		document.querySelector('.app-viewport')?.scrollTo(0, 0)
-		return {
-			el: '.app-viewport',
-			top: 0,
-		}
-	},
 })
+
+// The fork keeps route loading state inside App.vue, so wire scroll restoration through the
+// router guards registered above.
+createViewportScrollRestore(router)
+
+export default router

@@ -1,7 +1,7 @@
 //! Minecraft CLI argument logic
 use crate::instance::QuickPlayType;
 use crate::launcher::quick_play_version::QuickPlayServerVersion;
-use crate::launcher::{QuickPlayVersion, parse_rules};
+use crate::launcher::{QuickPlayVersion, is_native_library, parse_rules};
 use crate::state::Credentials;
 use crate::{
     state::{MemorySettings, WindowSize},
@@ -56,15 +56,11 @@ pub fn get_class_paths(
                 return None;
             }
 
-            if !library.include_in_classpath {
+            if !library.include_in_classpath || is_native_library(library) {
                 return None;
             }
 
-            Some(get_lib_path(
-                libraries_path,
-                &library.name,
-                library.natives_os_key_and_classifiers(java_arch).is_some(),
-            ))
+            Some(get_lib_path(libraries_path, &library.name, false))
         }))
         .process_results(|iter| {
             iter.unique().join(classpath_separator(java_arch))
@@ -120,6 +116,7 @@ pub fn get_jvm_arguments(
     memory: MemorySettings,
     custom_args: Vec<String>,
     java_arch: &str,
+    java_major_version: u32,
     quick_play_type: &QuickPlayType,
     quick_play_version: QuickPlayVersion,
     log_config: Option<&LoggingConfiguration>,
@@ -202,6 +199,8 @@ pub fn get_jvm_arguments(
         ]);
     }
 
+    apply_base64_intrinsics_policy(&mut parsed_arguments, java_major_version);
+
     for arg in custom_args {
         if !arg.is_empty() {
             parsed_arguments.push(arg);
@@ -209,6 +208,29 @@ pub fn get_jvm_arguments(
     }
 
     Ok(parsed_arguments)
+}
+
+// CVE-2026-114938
+const DISABLE_BASE64_INTRINSICS: &str = "-XX:-UseBASE64Intrinsics";
+const MIN_JAVA_FOR_BASE64_INTRINSICS_FLAG: u32 = 17;
+
+fn apply_base64_intrinsics_policy(
+    arguments: &mut Vec<String>,
+    java_major_version: u32,
+) {
+    // Fabric adds the flag for versions targeting Java 8, where the option is
+    // not recognized, so drop inherited copies on older runtimes.
+    arguments.retain(|argument| {
+        java_major_version >= MIN_JAVA_FOR_BASE64_INTRINSICS_FLAG
+            || argument.as_str() != DISABLE_BASE64_INTRINSICS
+    });
+    if java_major_version >= MIN_JAVA_FOR_BASE64_INTRINSICS_FLAG
+        && !arguments
+            .iter()
+            .any(|argument| argument.as_str() == DISABLE_BASE64_INTRINSICS)
+    {
+        arguments.push(DISABLE_BASE64_INTRINSICS.to_string());
+    }
 }
 
 fn parse_jvm_argument(
@@ -550,4 +572,41 @@ pub async fn get_processor_main_class(
     .await??;
 
     Ok(main_class)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_intrinsics_flag_tracks_java_major_version() {
+        for java_version in [8, 16] {
+            let mut args = vec![
+                "-Xmx2G".to_string(),
+                DISABLE_BASE64_INTRINSICS.to_string(),
+            ];
+            apply_base64_intrinsics_policy(&mut args, java_version);
+            assert_eq!(args, vec!["-Xmx2G".to_string()]);
+        }
+
+        let mut args = vec!["-Xmx2G".to_string()];
+        apply_base64_intrinsics_policy(&mut args, 17);
+        assert_eq!(
+            args,
+            vec!["-Xmx2G".to_string(), DISABLE_BASE64_INTRINSICS.to_string()]
+        );
+
+        let mut inherited =
+            vec!["-Xmx2G".to_string(), DISABLE_BASE64_INTRINSICS.to_string()];
+        apply_base64_intrinsics_policy(&mut inherited, 21);
+        assert_eq!(
+            inherited
+                .iter()
+                .filter(|argument| {
+                    argument.as_str() == DISABLE_BASE64_INTRINSICS
+                })
+                .count(),
+            1
+        );
+    }
 }

@@ -113,6 +113,7 @@ export interface ContentManagerContext {
 
 	// Filter persistence key â€” when set, filter and sort settings are saved/restored via sessionStorage
 	filterPersistKey?: string
+	searchQueryParam?: string
 	showSharedContentFilter?: Ref<boolean> | ComputedRef<boolean>
 }
 

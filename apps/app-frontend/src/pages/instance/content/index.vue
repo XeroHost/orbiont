@@ -344,6 +344,7 @@ const modpackUpdateConfirmModal = ref<InstanceType<typeof ConfirmModpackUpdateMo
 const unknownFileWarningModal = ref<InstanceType<typeof UnknownFileWarningModal> | null>()
 const unknownFileName = ref('')
 let resolveUnknownFileConfirmation: ((confirmed: boolean) => void) | null = null
+let isInstallingFiles = false
 
 const modpackContentQueryKey = computed(() => instanceKeys.linkedContent(instance.value.id))
 const modpackContentQuery = useQuery({
@@ -655,15 +656,30 @@ async function handleUploadFiles() {
 	if (!instance.value || instance.value.quarantined) return
 	const files = await open({ multiple: true })
 	if (!files) return
-	const selectedFiles: Array<{ path: string; filename: string }> = []
+	const paths: string[] = []
 	for (const file of files) {
 		const path = (file as { path?: string }).path ?? file
-		if (typeof path !== 'string') continue
-		selectedFiles.push({
-			path,
-			filename: path.split(/[\\/]/).pop() ?? path,
-		})
+		if (typeof path === 'string') paths.push(path)
 	}
+	await installFilesFromPaths(paths)
+}
+
+async function installFilesFromPaths(paths: string[]) {
+	if (isInstallingFiles) return
+	isInstallingFiles = true
+	try {
+		await addFilesFromPaths(paths)
+	} finally {
+		isInstallingFiles = false
+	}
+}
+
+async function addFilesFromPaths(paths: string[]) {
+	if (!instance.value || instance.value.quarantined || paths.length === 0) return
+	const selectedFiles = paths.map((path) => ({
+		path,
+		filename: path.split(/[\\/]/).pop() ?? path,
+	}))
 
 	const fileRecognition = await Promise.all(
 		selectedFiles.map(async ({ path }) => {
@@ -1274,6 +1290,7 @@ async function handleModpackUpdateConfirm() {
 
 	const version = pendingModpackUpdateVersion.value
 	pendingModpackUpdateVersion.value = null
+	const requestId = activeUpdateRequestId.value
 
 	contentUpdaterModal.value?.hide()
 	isModpackUpdating.value = true
@@ -1282,7 +1299,9 @@ async function handleModpackUpdateConfirm() {
 		await initProjects()
 	} finally {
 		isModpackUpdating.value = false
-		resetUpdateState()
+		if (isActiveUpdateRequest(requestId)) {
+			resetUpdateState()
+		}
 	}
 }
 
@@ -1303,6 +1322,7 @@ async function handleModalUpdate(
 		}
 	} else if (updatingProject.value) {
 		const mod = updatingProject.value
+		const requestId = activeUpdateRequestId.value
 
 		try {
 			if (mod.has_update && mod.update_version_id === selectedVersion.id) {
@@ -1311,7 +1331,9 @@ async function handleModalUpdate(
 				await switchProjectVersion(mod, selectedVersion)
 			}
 		} finally {
-			resetUpdateState()
+			if (isActiveUpdateRequest(requestId)) {
+				resetUpdateState()
+			}
 		}
 	}
 }
@@ -1568,6 +1590,7 @@ provideContentManager({
 		hasUpdate: canUpdateProject(item) && !item.locked,
 	}),
 	filterPersistKey: instance.value.id,
+	searchQueryParam: 'q',
 })
 
 type UnlistenFn = () => void
@@ -1636,13 +1659,9 @@ useAppEvent('instance', async (event) => {
 onMounted(() => {
 	void getCurrentWebview()
 		.onDragDropEvent(async (event) => {
-			if (event.payload.type !== 'drop' || !instance.value) return
+			if (event.payload.type !== 'drop' || !instance.value || isInstanceBusy.value) return
 
-			for (const file of event.payload.paths) {
-				if (file.endsWith('.mrpack')) continue
-				await add_project_from_path(instance.value.id, file).catch(handleError)
-			}
-			await initProjects()
+			await installFilesFromPaths(event.payload.paths.filter((file) => !file.endsWith('.mrpack')))
 		})
 		.then((unlisten) => {
 			if (isUnmounted) {

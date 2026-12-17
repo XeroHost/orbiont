@@ -17,14 +17,18 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::LazyLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const LAUNCHER_LOG_PATH: &str = "launcher_log.txt";
 const LOG_BUFFER_CAPACITY: usize = 50_000;
+const LAUNCH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
+const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
 
 struct LogRingBuffer {
     lines: VecDeque<String>,
@@ -99,6 +103,36 @@ async fn clear_persisted_process(
     }
 }
 
+/// Looks up the start time, in Unix seconds, of each listed PID that is still running.
+///
+/// Only the listed processes are refreshed, on a blocking thread, so callers holding
+/// content locks are not stalled by a full system scan.
+pub(crate) async fn running_process_start_times(
+    pids: Vec<i64>,
+) -> crate::Result<std::collections::HashMap<i64, i64>> {
+    Ok(tokio::task::spawn_blocking(move || {
+        let pids = pids
+            .into_iter()
+            .filter_map(|pid| u32::try_from(pid).ok())
+            .map(sysinfo::Pid::from_u32)
+            .collect::<Vec<_>>();
+        let mut system = sysinfo::System::new();
+        system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&pids),
+            false,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        pids.iter()
+            .filter_map(|pid| {
+                system.process(*pid).map(|process| {
+                    (i64::from(pid.as_u32()), process.start_time() as i64)
+                })
+            })
+            .collect()
+    })
+    .await?)
+}
+
 pub(crate) async fn instance_has_running_process(
     instance_id: &str,
     state: &crate::State,
@@ -125,15 +159,15 @@ pub(crate) async fn instance_has_running_process(
     if processes.is_empty() {
         return Ok(false);
     }
-    let system = sysinfo::System::new_all();
+    let start_times = running_process_start_times(
+        processes.iter().map(|process| process.pid).collect(),
+    )
+    .await?;
     let mut running = false;
     for process in processes {
-        let process_is_running = u32::try_from(process.pid)
-            .ok()
-            .and_then(|pid| system.process(sysinfo::Pid::from_u32(pid)))
-            .is_some_and(|system_process| {
-                let started_at = system_process.start_time() as i64;
-                started_at.abs_diff(process.start_time) <= 2
+        let process_is_running =
+            start_times.get(&process.pid).is_some_and(|started_at| {
+                (*started_at).abs_diff(process.start_time) <= 2
             });
         if process_is_running {
             running = true;
@@ -281,50 +315,84 @@ impl ProcessManager {
             }
         }
 
-        if let Err(e) =
-            post_process_init(&process.metadata, &process.rpc_server).await
-        {
-            tracing::error!("Failed to run post-process init: {e}");
+        let output_readers = [
+            stdout.map(|stdout| {
+                Process::spawn_output_reader(
+                    stdout,
+                    &process.metadata,
+                    &log_path,
+                    xml_logging,
+                )
+            }),
+            stderr.map(|stderr| {
+                Process::spawn_output_reader(
+                    stderr,
+                    &process.metadata,
+                    &log_path,
+                    xml_logging,
+                )
+            }),
+        ];
+
+        let launch_failure: Option<String> = tokio::select! {
+            result = post_process_init(&process.metadata, &process.rpc_server) => {
+                result.err().map(|error| error.to_string())
+            }
+            status = process.child.wait() => Some(match status {
+                Ok(status) => format!("Minecraft exited with {status}"),
+                Err(error) => error.to_string(),
+            }),
+            () = tokio::time::sleep(LAUNCH_HANDSHAKE_TIMEOUT) => Some(format!(
+                "Minecraft did not start within {} seconds",
+                LAUNCH_HANDSHAKE_TIMEOUT.as_secs()
+            )),
+        };
+
+        if let Some(error) = launch_failure {
+            tracing::error!("Failed to launch Minecraft: {error}");
             clear_persisted_process(&state, persisted_process).await;
-            let _ = process.child.kill().await;
-            return Err(e);
+            let exit_status = match process.child.try_wait() {
+                Ok(Some(status)) => Some(status),
+                _ => {
+                    let _ = process.child.kill().await;
+                    process.child.wait().await.ok()
+                }
+            };
+            let mut readers =
+                output_readers.into_iter().flatten().collect::<Vec<_>>();
+            let _ = tokio::time::timeout(
+                OUTPUT_DRAIN_TIMEOUT,
+                futures::future::join_all(readers.iter_mut()),
+            )
+            .await;
+            for reader in &readers {
+                reader.abort();
+            }
+            if let Some(status) = exit_status
+                && let Err(e) = Process::append_to_log_file(
+                    &log_path,
+                    &format!("\n# Process exited with status: {status}\n"),
+                )
+            {
+                tracing::warn!("Failed to write exit status to log file: {e}");
+            }
+
+            let output = get_log_buffer(instance_id);
+            let output_tail = output
+                .iter()
+                .skip(output.len().saturating_sub(LAUNCH_FAILURE_OUTPUT_LINES))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let message = if output_tail.is_empty() {
+                error
+            } else {
+                format!("{error}. Last output:\n{output_tail}")
+            };
+            return Err(crate::ErrorKind::LauncherError(message).into());
         }
 
         let metadata = process.metadata.clone();
-
-        if let Some(stdout) = stdout {
-            let log_path_clone = log_path.clone();
-
-            let instance_id = metadata.instance_id.clone();
-            let instance_path = metadata.instance_path.clone();
-            tokio::spawn(async move {
-                Process::process_output(
-                    &instance_id,
-                    &instance_path,
-                    stdout,
-                    log_path_clone,
-                    xml_logging,
-                )
-                .await;
-            });
-        }
-
-        if let Some(stderr) = stderr {
-            let log_path_clone = log_path.clone();
-
-            let instance_id = metadata.instance_id.clone();
-            let instance_path = metadata.instance_path.clone();
-            tokio::spawn(async move {
-                Process::process_output(
-                    &instance_id,
-                    &instance_path,
-                    stderr,
-                    log_path_clone,
-                    xml_logging,
-                )
-                .await;
-            });
-        }
 
         self.processes.insert(process.metadata.uuid, process);
 
@@ -426,6 +494,30 @@ pub struct Log4jEvent {
 }
 
 impl Process {
+    fn spawn_output_reader<R>(
+        reader: R,
+        metadata: &ProcessMetadata,
+        log_path: &Path,
+        xml_logging: bool,
+    ) -> JoinHandle<()>
+    where
+        R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    {
+        let instance_id = metadata.instance_id.clone();
+        let instance_path = metadata.instance_path.clone();
+        let log_path = log_path.to_path_buf();
+        tokio::spawn(async move {
+            Process::process_output(
+                &instance_id,
+                &instance_path,
+                reader,
+                log_path,
+                xml_logging,
+            )
+            .await;
+        })
+    }
+
     async fn process_output<R>(
         instance_id: &str,
         _instance_path: &str,
@@ -1021,5 +1113,23 @@ impl Process {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::running_process_start_times;
+
+    #[tokio::test]
+    async fn reads_start_time_of_running_process() {
+        let pid = i64::from(std::process::id());
+        let start_times = running_process_start_times(vec![pid, i64::MAX])
+            .await
+            .unwrap();
+
+        let started_at = start_times[&pid];
+        let now = chrono::Utc::now().timestamp();
+        assert!(started_at > 0 && started_at <= now);
+        assert_eq!(start_times.len(), 1);
     }
 }

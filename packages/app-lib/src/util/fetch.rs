@@ -1431,6 +1431,7 @@ mod tests {
     }
 
     async fn header_only_response(length: u64) -> reqwest::Response {
+        crate::install_crypto_provider();
         use tokio::io::AsyncWriteExt;
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1470,6 +1471,7 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_http_error_body_uses_the_same_memory_budget() {
+        crate::install_crypto_provider();
         use tokio::io::AsyncWriteExt;
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1512,6 +1514,7 @@ mod tests {
 
     #[tokio::test]
     async fn chunked_response_exceeds_expected_budget_before_write() {
+        crate::install_crypto_provider();
         use tokio::io::AsyncWriteExt;
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

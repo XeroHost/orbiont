@@ -1,3 +1,4 @@
+import { isCancelledError } from '@tanstack/vue-query'
 import type { Component } from 'vue'
 
 import { createContext } from '.'
@@ -57,9 +58,13 @@ export abstract class AbstractWebNotificationManager {
 	}
 
 	/**
+	 * Query cancellations (e.g. navigating away mid-fetch) are ignored, as they are not user-facing failures.
+	 *
 	 * @deprecated You should use `addNotification` instead to provide a more human-readable error message to the user.
 	 */
 	handleError = (error: unknown): void => {
+		if (isCancelledError(error)) return
+
 		const text =
 			error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error'
 		this.addNotification({

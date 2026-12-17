@@ -117,6 +117,13 @@ pub fn parse_rule(
     }
 }
 
+pub(crate) fn is_native_library(library: &d::minecraft::Library) -> bool {
+    library
+        .natives
+        .as_ref()
+        .is_some_and(|natives| !natives.is_empty())
+}
+
 macro_rules! processor_rules {
     ($dest:expr; $($name:literal : client => $client:expr, server => $server:expr;)+) => {
         $(std::collections::HashMap::insert(
@@ -833,6 +840,69 @@ pub async fn install_minecraft_for_instance_id_with_reporter(
     install_minecraft_with_reporter(&context, repairing, reporter).await
 }
 
+pub(crate) async fn refresh_installed_version_info(
+    state: &State,
+) -> crate::Result<()> {
+    let catalog = crate::state::CachedEntry::get_minecraft_manifest(
+        Some(crate::state::CacheBehaviour::MustRevalidate),
+        &state.pool,
+        &state.api_semaphore,
+    )
+    .await?
+    .ok_or_else(|| {
+        crate::ErrorKind::NoValueFor("minecraft versions".to_string())
+    })?;
+
+    let mut refreshed = std::collections::HashSet::new();
+    for metadata in
+        crate::state::instances::commands::list_instances(&state.pool).await?
+    {
+        if metadata.instance.install_stage != InstanceInstallStage::Installed {
+            continue;
+        }
+        let content_set = metadata.applied_content_set;
+        let Some(version) = catalog
+            .versions
+            .iter()
+            .find(|it| it.id == content_set.game_version.as_str())
+        else {
+            continue;
+        };
+        let Ok(loader) = get_loader_version_from_profile(
+            &content_set.game_version,
+            content_set.loader,
+            content_set.loader_version.as_deref(),
+        )
+        .await
+        else {
+            continue;
+        };
+        let version_id = loader.as_ref().map_or(version.id.to_string(), |it| {
+            format!("{}-{}", version.id, it.id)
+        });
+        if !refreshed.insert(version_id) {
+            continue;
+        }
+        if let Err(error) = download::download_version_info(
+            state,
+            version,
+            loader.as_ref(),
+            Some(true),
+            None,
+            None,
+        )
+        .await
+        {
+            tracing::warn!(
+                "Failed to refresh version info for {}: {error}",
+                version.id
+            );
+        }
+    }
+
+    Ok(())
+}
+
 pub async fn read_protocol_version_from_jar(
     path: PathBuf,
 ) -> crate::Result<Option<u32>> {
@@ -890,6 +960,18 @@ fn link_project_and_version(
         } => (project_id.as_ref(), version_id.as_ref()),
         InstanceLink::Unmanaged => (None, None),
     }
+}
+
+async fn repair_runtime_files(instance_id: &str) -> crate::Result<()> {
+    let job = crate::install::install_existing_instance(
+        instance_id.to_owned(),
+        false,
+    )
+    .await?;
+    let job_id = uuid::Uuid::parse_str(&job.job_id)
+        .map_err(|error| crate::ErrorKind::LauncherError(error.to_string()))?;
+    crate::install::runner::wait_for_job(job_id).await?;
+    Ok(())
 }
 
 #[tracing::instrument(skip_all)]
@@ -1050,24 +1132,34 @@ pub async fn launch_minecraft(
         .as_error());
     }
 
-    if let Some(path) = download::missing_runtime_file(
+    let missing_path = download::missing_runtime_file(
         &state,
         &version_info,
         &java_version.architecture,
         minecraft_updated,
-    )? {
-        tracing::info!(instance_id = %instance.id, path = %path.display(), "Restoring missing Minecraft runtime files before launch");
+    )?;
+    let stale_assets_index = missing_path.is_none()
+        && !download::assets_index_is_current(&state, &version_info).await;
+    if missing_path.is_some() || stale_assets_index {
+        tracing::info!(
+            instance_id = %instance.id,
+            path = ?missing_path,
+            stale_assets_index,
+            "Restoring Minecraft runtime files before launch"
+        );
         drop(runtime_lease);
-        let job = crate::install::install_existing_instance(
-            instance.id.clone(),
-            false,
-        )
-        .await?;
-        let job_id = uuid::Uuid::parse_str(&job.job_id).map_err(|error| {
-            crate::ErrorKind::LauncherError(error.to_string())
-        })?;
-        crate::install::runner::wait_for_job(job_id).await?;
+        let repaired = repair_runtime_files(&instance.id).await;
         runtime_lease = state.content_store.runtime_cache_lock.read().await;
+        if let Err(error) = repaired {
+            if missing_path.is_some() {
+                return Err(error);
+            }
+            tracing::warn!(
+                instance_id = %instance.id,
+                ?error,
+                "Could not refresh the assets index, launching with the cached copy"
+            );
+        }
     }
     let _runtime_lease = runtime_lease;
 
@@ -1151,6 +1243,7 @@ pub async fn launch_minecraft(
             *memory,
             Vec::from(java_args),
             &java_version.architecture,
+            java_version.parsed_version,
             &quick_play_type,
             quick_play_version,
             version_info

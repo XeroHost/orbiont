@@ -643,6 +643,17 @@ fn external_override_relative_path(path: &str) -> Option<&str> {
     .then_some(relative_path)
 }
 
+fn is_supported_override_path(path: &str) -> bool {
+    SafeRelativeUtf8UnixPathBuf::try_from(path.to_string()).is_ok()
+        && path
+            .strip_prefix("overrides/")
+            .or_else(|| path.strip_prefix("client-overrides/"))
+            .is_some_and(|relative_path| {
+                crate::state::content_store::validate_relative(relative_path)
+                    .is_ok()
+            })
+}
+
 async fn extract_zip_entry<R>(
     mut reader: ZipEntryReader<'_, R, WithEntry<'_>>,
     path: &Path,
@@ -1260,7 +1271,17 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 && filename == "overrides/options.txt";
             let shadowed_yosbr_options = has_client_yosbr_options_override
                 && filename == "overrides/config/yosbr/options.txt";
-            (is_override && !shadowed_game_options && !shadowed_yosbr_options)
+            let unsupported_path =
+                is_override && !is_supported_override_path(filename);
+            if unsupported_path {
+                tracing::warn!(
+                    "Skipping modpack override with an unsupported path: {filename}"
+                );
+            }
+            (is_override
+                && !shadowed_game_options
+                && !shadowed_yosbr_options
+                && !unsupported_path)
                 .then(|| (index, file.clone()))
         })
         .collect::<Vec<_>>();
@@ -1534,6 +1555,46 @@ fn modpack_source_kind(version_id: Option<&str>) -> ContentSourceKind {
     }
 }
 
+/// Instance-relative paths installing or removing this pack can write: its
+/// manifest files, its overrides and the instance icon.
+pub(crate) async fn mrpack_instance_paths(
+    mrpack_file: &CreatePackFile,
+) -> crate::Result<Vec<String>> {
+    let mut zip_reader = MrpackZipReader::new(mrpack_file).await?;
+    let pack: PackFormat = zip_reader.read_manifest().await?;
+
+    let mut paths = vec!["icon.png".to_string()];
+    paths.extend(pack.files.iter().filter_map(|file| {
+        let path = file.path.as_str();
+        crate::state::content_store::validate_relative(path)
+            .is_ok()
+            .then(|| path.to_string())
+    }));
+    for entry in zip_reader.file().entries() {
+        let Ok(filename) = entry.filename().as_str() else {
+            continue;
+        };
+        if filename.ends_with('/') {
+            continue;
+        }
+        let Some(relative) = filename
+            .strip_prefix("overrides/")
+            .or_else(|| filename.strip_prefix("client-overrides/"))
+        else {
+            continue;
+        };
+        if let Ok(relative) =
+            SafeRelativeUtf8UnixPathBuf::try_from(relative.to_string())
+            && crate::state::content_store::validate_relative(relative.as_str())
+                .is_ok()
+        {
+            paths.push(relative.to_string());
+        }
+    }
+
+    Ok(paths)
+}
+
 #[tracing::instrument(skip(mrpack_file))]
 
 pub async fn remove_all_related_files(
@@ -1642,6 +1703,7 @@ pub async fn remove_all_related_files(
             (filename.starts_with("overrides/")
                 || filename.starts_with("client-overrides/"))
                 && !filename.ends_with('/')
+                && is_supported_override_path(filename)
         });
 
     for file in override_file_entries {
@@ -1725,6 +1787,7 @@ mod orbpack_tests {
     }
     #[tokio::test]
     async fn curseforge_sha1_files_are_verified_and_staged_with_sha512() {
+        crate::install_crypto_provider();
         use sha2::{Digest, Sha512};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::time::{Duration, timeout};
@@ -1910,5 +1973,36 @@ mod orbpack_tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn mrpack_instance_paths_include_manifest_overrides_and_icon() {
+        let mr = r#"{"game":"minecraft","formatVersion":1,"versionId":"1.0","name":"MR pack","files":[],"dependencies":{"minecraft":"1.21.1"}}"#;
+        let file = archive(&[("modrinth.index.json", mr)]);
+        let paths = mrpack_instance_paths(&file).await.unwrap();
+        assert!(paths.iter().any(|path| path == "icon.png"));
+        assert!(paths.iter().any(|path| path == "config/settings.txt"));
+    }
+
+    #[test]
+    fn rejects_override_paths_that_cannot_be_installed() {
+        for path in [
+            "overrides/config/example.toml",
+            "client-overrides/options.txt",
+            "overrides/.cache/resourcefullib/README.txt",
+        ] {
+            assert!(is_supported_override_path(path), "{path}");
+        }
+        for path in [
+            "overrides/CON.txt",
+            "client-overrides/config/aux.json",
+            "overrides/config/trailing.",
+            "overrides/config/trailing ",
+            "overrides/config/a:b.txt",
+            "overrides/config\\example.toml",
+            "overrides/../escape.txt",
+        ] {
+            assert!(!is_supported_override_path(path), "{path}");
+        }
     }
 }

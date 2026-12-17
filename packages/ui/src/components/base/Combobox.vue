@@ -39,10 +39,25 @@
 				@clear="handleSearchClear"
 			>
 				<template v-if="showChevron" #trailing>
-					<ChevronLeftIcon
-						class="pointer-events-none size-5 text-secondary transition-transform duration-150"
-						:class="isOpen ? (openDirection === 'down' ? 'rotate-90' : '-rotate-90') : '-rotate-90'"
-					/>
+					<button
+						type="button"
+						tabindex="-1"
+						class="flex size-7 -m-2 shrink-0 cursor-pointer items-center justify-center border-none bg-transparent p-0 text-secondary disabled:cursor-not-allowed"
+						:disabled="disabled"
+						:aria-expanded="isOpen"
+						:aria-haspopup="listbox ? 'listbox' : 'menu'"
+						:aria-label="formatMessage(messages.toggleDropdown)"
+						@mousedown.prevent
+						@click.stop="handleSearchChevronClick"
+					>
+						<ChevronLeftIcon
+							class="pointer-events-none size-5 transition-transform duration-150"
+							:class="
+								isOpen ? (openDirection === 'down' ? 'rotate-90' : '-rotate-90') : '-rotate-90'
+							"
+							aria-hidden="true"
+						/>
+					</button>
 				</template>
 			</Input>
 		</div>
@@ -213,6 +228,7 @@ import {
 	watch,
 } from 'vue'
 
+import { defineMessages, useVIntl } from '../../composables/i18n'
 import { dismissTooltip } from '../../providers/tooltip'
 import ButtonFrame from './buttons/ButtonFrame.vue'
 import type {
@@ -356,6 +372,14 @@ const emit = defineEmits<{
 }>()
 
 const slots = useSlots()
+const { formatMessage } = useVIntl()
+
+const messages = defineMessages({
+	toggleDropdown: {
+		id: 'combobox.toggle-dropdown',
+		defaultMessage: 'Toggle dropdown',
+	},
+})
 
 const isOpen = ref(false)
 const searchQuery = ref('')
@@ -992,6 +1016,18 @@ function handleSearchClick() {
 	}
 }
 
+function handleSearchChevronClick() {
+	if (props.disabled) return
+
+	const wasOpen = isOpen.value
+	searchTriggerRef.value?.focus()
+	if (wasOpen) {
+		closeDropdown()
+	} else {
+		openDropdown()
+	}
+}
+
 function handleWindowResize() {
 	if (isOpen.value) {
 		scheduleDropdownPositionUpdate()
@@ -1032,7 +1068,8 @@ function stopPositionTracking() {
 
 onClickOutside(
 	dropdownRef,
-	() => {
+	(event) => {
+		if (containerRef.value && event.composedPath().includes(containerRef.value)) return
 		closeDropdown(false)
 	},
 	{ ignore: outsideClickIgnoreTargets },

@@ -121,6 +121,10 @@ pub fn sanitize(text: &str, secrets: &[String]) -> String {
     if text.ends_with('\n') {
         sanitized.push('\n');
     }
+    let sanitized = crate::util::redactions::censor_log_text(sanitized);
+    if sanitized.len() > MAX_ENTRY_BYTES {
+        return "[oversized sanitized payload omitted]".into();
+    }
     sanitized
 }
 
@@ -432,6 +436,36 @@ mod tests {
             .is_err()
         );
         assert!(secrets.is_empty());
+    }
+    #[test]
+    fn sanitize_censors_ips_paths_tokens_and_preserves_contract() {
+        let output = sanitize(
+            "Joined 203.0.113.7:25565 via /home/steve/.minecraft/x.jar\nLoading C:\\Users\\Alice\\launcher\\x.jar\nAddress fe80::1%eth0 is up\nUSERNAME=alice PATH=x\n--accessToken token-value\n{\"authToken\":\"auth-value\",\"refreshToken\":\"refresh-value\"}",
+            &[],
+        );
+        for secret in [
+            "203.0.113.7",
+            "steve",
+            "Alice",
+            "fe80::1",
+            "alice",
+            "token-value",
+            "auth-value",
+            "refresh-value",
+        ] {
+            assert!(!output.contains(secret), "leaked {secret}: {output}");
+        }
+        assert!(output.contains("{IPV4_ADDRESS}"));
+        assert!(output.contains("/home/{COMPUTER_USERNAME}/"));
+        assert!(
+            output.contains(r"C:\Users\{COMPUTER_USERNAME}\launcher\x.jar")
+        );
+        assert!(output.contains("{IPV6_ADDRESS}"));
+        assert!(output.contains("USERNAME={COMPUTER_USERNAME}"));
+        assert_eq!(
+            output.matches("[REDACTED launch configuration]").count(),
+            2
+        );
     }
     #[test]
     fn bounded_sanitized_local_archive_and_cancellation() {

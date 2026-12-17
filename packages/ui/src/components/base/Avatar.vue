@@ -18,6 +18,7 @@
 		@load="onLoad"
 		@error="onError"
 		@contextmenu="onFullImageContextMenu($event, rawSrc)"
+		@pointerdown="onPointerDown"
 	/>
 	<CubeIcon
 		v-else
@@ -122,6 +123,39 @@ function clearDetectionTimeout() {
 		window.clearTimeout(detectionTimeout)
 		detectionTimeout = undefined
 	}
+}
+
+function swapImageSrc(
+	imgEl: HTMLImageElement,
+	fullUrl: string,
+	revertTargets: { target: EventTarget; type: string; capture?: boolean }[],
+) {
+	const originalSrc = imgEl.src
+	if (originalSrc === fullUrl) return
+
+	imgEl.src = fullUrl
+
+	let reverted = false
+	const revert = () => {
+		if (reverted) return
+		reverted = true
+		imgEl.src = originalSrc
+		for (const { target, type, capture } of revertTargets) {
+			target.removeEventListener(type, revert, capture)
+		}
+	}
+
+	for (const { target, type, capture } of revertTargets) {
+		target.addEventListener(type, revert, capture)
+	}
+}
+
+function onPointerDown(event: PointerEvent) {
+	if (!props.rawSrc || event.button !== 0) return
+	swapImageSrc(event.currentTarget as HTMLImageElement, props.rawSrc, [
+		{ target: window, type: 'pointerup', capture: true },
+		{ target: event.currentTarget as HTMLImageElement, type: 'dragend' },
+	])
 }
 
 function onError(e: Event) {

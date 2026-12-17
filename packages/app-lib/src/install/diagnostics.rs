@@ -5,10 +5,8 @@ use super::model::{
 };
 use super::store;
 use crate::state::State;
-use regex::{Captures, Regex};
 use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom};
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -607,7 +605,7 @@ async fn censor_support_text(
         replace_nonempty(&mut text, &token, "{MINECRAFT_TOKEN}");
     }
 
-    text = censor_ip_addresses(text);
+    text = crate::util::redactions::censor_log_text(text);
 
     Ok(text)
 }
@@ -623,35 +621,4 @@ fn replace_nonempty(text: &mut String, value: &str, replacement: &str) {
     if !value.is_empty() {
         *text = text.replace(value, replacement);
     }
-}
-
-fn censor_ip_addresses(text: String) -> String {
-    let text = Regex::new(
-        r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b",
-    )
-    .expect("valid IPv4 regex")
-    .replace_all(&text, |captures: &Captures<'_>| {
-        let value = &captures[0];
-        match value.parse::<Ipv4Addr>() {
-            Ok(_) => "...".to_string(),
-            _ => value.to_string(),
-        }
-    })
-    .into_owned();
-
-    Regex::new(r"(?i)\b[0-9a-f:.%]{3,}\b")
-        .expect("valid IPv6 candidate regex")
-        .replace_all(&text, |captures: &Captures<'_>| {
-            let value = &captures[0];
-            if value.matches(':').count() < 2 {
-                return value.to_string();
-            }
-
-            let candidate = value.split('%').next().unwrap_or(value);
-            match candidate.parse::<Ipv6Addr>() {
-                Ok(_) => ":::::::".to_string(),
-                _ => value.to_string(),
-            }
-        })
-        .into_owned()
 }

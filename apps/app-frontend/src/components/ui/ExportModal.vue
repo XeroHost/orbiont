@@ -140,11 +140,17 @@ async function initFiles() {
 		.map((file) => file.path)
 }
 
+const INVALID_FILE_NAME_CHARACTERS = /[<>:"/\\|?*]/g
+
 const exportPack = async () => {
 	const selectedFormat = exportFormat.value
 	const extension = PACK_FORMATS.find((format) => format.value === selectedFormat).extension
+	const fileName = `${nameInput.value} ${versionInput.value}`.replace(
+		INVALID_FILE_NAME_CHARACTERS,
+		'_',
+	)
 	const selectedPath = await save({
-		defaultPath: `${nameInput.value} ${versionInput.value}.${extension}`,
+		defaultPath: `${fileName}.${extension}`,
 		filters: getPackSaveFilters(selectedFormat),
 	})
 

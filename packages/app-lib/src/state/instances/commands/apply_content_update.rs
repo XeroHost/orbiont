@@ -116,13 +116,6 @@ async fn apply_content_update(
     update: &ContentUpdate,
     state: &State,
 ) -> crate::Result<String> {
-    let enabled = content_rows::get_instance_file_by_relative_path(
-        instance_id,
-        project_path,
-        &state.pool,
-    )
-    .await?
-    .is_none_or(|file| file.enabled);
     let downloaded = download_project_version(
         instance_id,
         &update.update_version_id,
@@ -142,7 +135,7 @@ async fn apply_content_update(
         instance_id,
         downloaded,
         ContentSourceKind::Local,
-        Some(enabled),
+        None,
         Some(project_path),
         state,
     )
@@ -189,7 +182,23 @@ pub(crate) async fn apply_bulk_update(
             .await?;
         match download {
             DownloadedBulkProject::ProjectUpdate(update, downloaded) => {
+                let mut enabled =
+                    content_rows::get_instance_file_by_relative_path(
+                        instance_id,
+                        &update.relative_path,
+                        &state.pool,
+                    )
+                    .await?
+                    .is_none_or(|file| file.enabled);
                 for path in &update.duplicate_paths {
+                    enabled |=
+                        content_rows::get_instance_file_by_relative_path(
+                            instance_id,
+                            path,
+                            &state.pool,
+                        )
+                        .await?
+                        .is_some_and(|file| file.enabled);
                     super::content_mutation::remove_project(
                         instance_id,
                         path,
@@ -197,13 +206,6 @@ pub(crate) async fn apply_bulk_update(
                     )
                     .await?;
                 }
-                let enabled = content_rows::get_instance_file_by_relative_path(
-                    instance_id,
-                    &update.relative_path,
-                    &state.pool,
-                )
-                .await?
-                .is_none_or(|file| file.enabled);
                 let new_path = add_downloaded_project_version_with_enabled(
                     instance_id,
                     downloaded,
@@ -493,8 +495,16 @@ pub(crate) async fn plan_bulk_update(
             ));
         }
     }
-    let updates_by_project =
+    let mut updates_by_project =
         consolidate_selected_updates(updates, &installed, &versions_by_id);
+    for (update, duplicate_paths) in updates_by_project.values_mut() {
+        adopt_current_copy(
+            update,
+            duplicate_paths,
+            &installed,
+            &updateable_paths,
+        );
+    }
     let updates_by_path = updates_by_project
         .values()
         .map(|(update, _)| {
@@ -634,6 +644,38 @@ fn consolidate_selected_updates(
         }
     }
     updates_by_project
+}
+
+fn adopt_current_copy(
+    update: &mut ContentUpdate,
+    duplicate_paths: &mut Vec<String>,
+    installed: &[InstalledProject],
+    updateable_paths: &HashSet<String>,
+) {
+    let Some(current) = installed.iter().find(|project| {
+        project.project_id.as_ref() == Some(&update.project_id)
+            && project.version_id.as_ref() == Some(&update.update_version_id)
+            && project.relative_path != update.relative_path
+            && !duplicate_paths.contains(&project.relative_path)
+            && updateable_paths.contains(&project.relative_path)
+    }) else {
+        return;
+    };
+    let selected_enabled = installed.iter().any(|project| {
+        project.relative_path == update.relative_path && project.enabled
+    });
+
+    if current.enabled && !selected_enabled {
+        duplicate_paths.push(std::mem::replace(
+            &mut update.relative_path,
+            current.relative_path.clone(),
+        ));
+        update
+            .current_version_id
+            .clone_from(&update.update_version_id);
+    } else {
+        duplicate_paths.push(current.relative_path.clone());
+    }
 }
 
 async fn bulk_updateable_project_paths(
@@ -1476,6 +1518,44 @@ mod upstream_content_tests {
         assert_eq!(update.relative_path, "mods/enabled.jar");
         assert_eq!(removed, &vec!["mods/disabled.jar".to_string()]);
         assert!(!removed.contains(&"mods/user-added.jar".to_string()));
+    }
+
+    #[test]
+    fn bulk_update_adopts_enabled_copy_at_target_version() {
+        let mut update = ContentUpdate {
+            project_id: "original".into(),
+            relative_path: "mods/selected.jar".into(),
+            current_version_id: "v1".into(),
+            update_version_id: "v2".into(),
+        };
+        let mut duplicates = Vec::new();
+        let installed = vec![
+            InstalledProject {
+                relative_path: "mods/selected.jar".into(),
+                project_id: Some("original".into()),
+                version_id: Some("v1".into()),
+                enabled: false,
+            },
+            InstalledProject {
+                relative_path: "mods/current.jar".into(),
+                project_id: Some("original".into()),
+                version_id: Some("v2".into()),
+                enabled: true,
+            },
+        ];
+        let updateable_paths = HashSet::from([
+            "mods/selected.jar".to_string(),
+            "mods/current.jar".to_string(),
+        ]);
+        adopt_current_copy(
+            &mut update,
+            &mut duplicates,
+            &installed,
+            &updateable_paths,
+        );
+        assert_eq!(update.relative_path, "mods/current.jar");
+        assert_eq!(update.current_version_id, "v2");
+        assert_eq!(duplicates, vec!["mods/selected.jar".to_string()]);
     }
 
     #[test]

@@ -73,6 +73,7 @@
 				v-if="filterType.display === 'depends-on-project'"
 				v-model:selected-filters="selectedFilters"
 				:project-type="projectType"
+				:dropdown-direction="dropdownDirection"
 				:inner-panel-class="innerPanelClass"
 				:selected-project-class="selectedProjectClass"
 				:result-count="resultCount"
@@ -181,6 +182,9 @@
 									</div>
 								</template>
 							</template>
+							<p v-if="visibleOptions.length === 0" class="offline text-center text-sm">
+								{{ formatMessage(messages.noResults) }}
+							</p>
 							<button
 								v-if="filterType.display === 'expandable'"
 								class="flex bg-transparent text-secondary border-none cursor-pointer !w-full items-center gap-2 truncate rounded-xl px-2 py-1 text-sm font-semibold transition-all hover:text-contrast focus-visible:text-contrast active:scale-[0.98]"
@@ -266,6 +270,7 @@ const overriddenProvidedFilterTypes = defineModel<string[]>('overriddenProvidedF
 const props = defineProps<{
 	filterType: FilterType
 	projectType: string
+	dropdownDirection?: 'up' | 'down'
 	buttonClass?: string
 	contentClass?: string
 	innerPanelClass?: string
@@ -499,6 +504,10 @@ const messages = defineMessages({
 	clearSearchAriaLabel: {
 		id: 'search.filter.option.search.clear.aria_label',
 		defaultMessage: 'Clear search',
+	},
+	noResults: {
+		id: 'search.filter.option.search.no_results',
+		defaultMessage: 'No results found',
 	},
 	showFewer: {
 		id: 'search.filter.option.show_fewer',

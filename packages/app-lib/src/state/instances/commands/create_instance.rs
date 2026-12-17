@@ -56,8 +56,9 @@ pub(crate) async fn create_instance(
             None
         };
 
-        let icon_path = resolve_icon_path(
+        let icon_path = resolve_icon_path_inner(
             input.icon_path.as_deref(),
+            true,
             state,
         )
         .await?;
@@ -199,25 +200,43 @@ pub(crate) async fn resolve_icon_path(
     icon_path: Option<&str>,
     state: &State,
 ) -> crate::Result<Option<String>> {
+    resolve_icon_path_inner(icon_path, false, state).await
+}
+
+async fn resolve_icon_path_inner(
+    icon_path: Option<&str>,
+    ignore_remote_icon_errors: bool,
+    state: &State,
+) -> crate::Result<Option<String>> {
     let Some(icon) = icon_path else {
         return Ok(None);
     };
 
     let file = if icon.starts_with("https://") || icon.starts_with("http://") {
-        let bytes = match fetch::fetch(
-            icon,
-            None,
-            None,
-            None,
-            &state.fetch_semaphore,
-            &state.pool,
-        )
-        .await
-        {
-            Ok(bytes) => bytes,
+        let cached = async {
+            let bytes = fetch::fetch(
+                icon,
+                None,
+                None,
+                None,
+                &state.fetch_semaphore,
+                &state.pool,
+            )
+            .await?;
+            crate::api::instance::cache_icon(bytes, state).await
+        }
+        .await;
+        match cached {
+            Ok(file) => file,
+            Err(error) if ignore_remote_icon_errors => {
+                tracing::warn!(
+                    icon,
+                    "Error while getting instance icon: {error}"
+                );
+                return Ok(None);
+            }
             Err(error) => return Err(error),
-        };
-        crate::api::instance::cache_icon(bytes, state).await?
+        }
     } else {
         crate::api::instance::cache_icon_from_path(
             &state.directories.caches_dir().join(icon),

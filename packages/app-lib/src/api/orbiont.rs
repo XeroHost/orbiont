@@ -221,6 +221,7 @@ mod rate_limit_tests {
 
     #[tokio::test]
     async fn requests_share_cooldown_and_retry_only_once() {
+        crate::install_crypto_provider();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let _rate = RATE_TEST_LOCK.lock().await;
         let listener =

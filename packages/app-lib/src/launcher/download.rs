@@ -5,7 +5,7 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::instance::QuickPlayType;
-use crate::launcher::parse_rules;
+use crate::launcher::{is_native_library, parse_rules};
 use crate::{
     event::{
         LoadingBarId,
@@ -246,9 +246,7 @@ pub(super) fn missing_runtime_file(
         {
             continue;
         }
-        if !library.include_in_classpath
-            || library.natives_os_key_and_classifiers(java_arch).is_some()
-        {
+        if !library.include_in_classpath || is_native_library(library) {
             continue;
         }
         let path = st
@@ -258,6 +256,11 @@ pub(super) fn missing_runtime_file(
         if !path.try_exists()? {
             return Ok(Some(path));
         }
+    }
+
+    let index_path = assets_index_path(st, version);
+    if !index_path.try_exists()? {
+        return Ok(Some(index_path));
     }
 
     Ok(None)
@@ -290,17 +293,38 @@ fn missing_client_bytes(
     })
 }
 
-fn missing_assets_index_bytes(
+fn assets_index_path(
+    st: &State,
+    version: &GameVersionInfo,
+) -> std::path::PathBuf {
+    st.directories
+        .assets_index_dir()
+        .join(format!("{}.json", &version.asset_index.id))
+}
+
+fn bytes_match_sha1(bytes: &[u8], expected: &str) -> bool {
+    sha1_smol::Sha1::from(bytes).hexdigest() == expected
+}
+
+fn assets_index_matches(bytes: &[u8], version: &GameVersionInfo) -> bool {
+    bytes_match_sha1(bytes, &version.asset_index.sha1)
+}
+
+pub(super) async fn assets_index_is_current(
+    st: &State,
+    version: &GameVersionInfo,
+) -> bool {
+    io::read(assets_index_path(st, version))
+        .await
+        .is_ok_and(|bytes| assets_index_matches(&bytes, version))
+}
+
+async fn missing_assets_index_bytes(
     st: &State,
     version: &GameVersionInfo,
     force: bool,
 ) -> u64 {
-    let path = st
-        .directories
-        .assets_index_dir()
-        .join(format!("{}.json", &version.asset_index.id));
-
-    if should_download(path.exists(), force) {
+    if should_download(assets_index_is_current(st, version).await, force) {
         version.asset_index.size as u64
     } else {
         0
@@ -413,7 +437,7 @@ fn missing_library_bytes(
     Ok(total)
 }
 
-fn missing_initial_minecraft_bytes(
+async fn missing_initial_minecraft_bytes(
     st: &State,
     version: &GameVersionInfo,
     java_arch: &str,
@@ -421,7 +445,7 @@ fn missing_initial_minecraft_bytes(
     minecraft_updated: bool,
 ) -> crate::Result<u64> {
     Ok(missing_client_bytes(st, version, force)?
-        + missing_assets_index_bytes(st, version, force)
+        + missing_assets_index_bytes(st, version, force).await
         + missing_log_config_bytes(st, version, force)
         + missing_library_bytes(
             st,
@@ -478,7 +502,8 @@ async fn download_minecraft_inner(
                     java_arch,
                     force,
                     minecraft_updated,
-                )?,
+                )
+                .await?,
             )
             .await?,
         )
@@ -694,21 +719,24 @@ pub async fn download_assets_index(
     progress: Option<MinecraftDownloadProgress>,
 ) -> crate::Result<AssetsIndex> {
     tracing::debug!("Loading assets index");
-    let path = st
-        .directories
-        .assets_index_dir()
-        .join(format!("{}.json", &version.asset_index.id));
+    let path = assets_index_path(st, version);
 
-    let res = if path.exists() && !force {
-        io::read(path)
-            .err_into::<crate::Error>()
+    let cached = if force {
+        None
+    } else {
+        io::read(&path)
             .await
-            .and_then(|ref it| Ok(serde_json::from_slice(it)?))
+            .ok()
+            .filter(|bytes| assets_index_matches(bytes, version))
+    };
+
+    let res = if let Some(bytes) = cached {
+        serde_json::from_slice::<AssetsIndex>(&bytes)?
     } else {
         let index = fetch_minecraft_file(
             st,
             &version.asset_index.url,
-            None,
+            Some(version.asset_index.sha1.as_str()),
             Some(version.asset_index.size as u64),
             progress,
             InstallErrorContext::new("download Minecraft assets index")
@@ -718,12 +746,12 @@ pub async fn download_assets_index(
                 .build(),
         )
         .await?;
-        let index: AssetsIndex =
+        let parsed: AssetsIndex =
             read_json(index.path(), &st.io_semaphore).await?;
-        write(&path, &serde_json::to_vec(&index)?, &st.io_semaphore).await?;
+        index.copy_to(&path, &st.io_semaphore).await?;
         tracing::info!("Fetched assets index");
-        Ok(index)
-    }?;
+        parsed
+    };
 
     if let Some(loading_bar) = loading_bar {
         emit_loading(loading_bar, 5.0, None)?;
@@ -872,6 +900,19 @@ pub async fn download_libraries(
             if !library.downloadable {
                 tracing::trace!(
                     "Skipped non-downloadable library {}",
+                    &library.name
+                );
+                return Ok(());
+            }
+
+            if is_native_library(library)
+                && !library.natives.as_ref().is_some_and(|natives| {
+                    natives
+                        .contains_key(&d::minecraft::Os::native_arch(java_arch))
+                })
+            {
+                tracing::trace!(
+                    "Skipped incompatible native library {}",
                     &library.name
                 );
                 return Ok(());
@@ -1074,4 +1115,16 @@ pub async fn download_log_config(
 
     tracing::debug!("Log config {} loaded", log_download.id);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_assets_index_requires_matching_sha1() {
+        let expected = "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d";
+        assert!(bytes_match_sha1(b"hello", expected));
+        assert!(!bytes_match_sha1(b"tampered", expected));
+    }
 }

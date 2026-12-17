@@ -105,7 +105,7 @@ pub(super) const fn setting(
         keys,
         versioned_keys: &[],
         since: "1.0",
-        until: "26.3",
+        until: "26.4",
         category,
         default_on,
         editor,
@@ -150,7 +150,7 @@ pub(super) const fn versioned_setting(
         keys,
         versioned_keys,
         since: "1.0",
-        until: "26.3",
+        until: "26.4",
         category,
         default_on,
         editor,
@@ -176,7 +176,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "main_hand",
         &["mainHand"],
         "1.9",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         SettingEditor::Enum(MAIN_HAND),
@@ -195,7 +195,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "hat",
         &["modelPart_hat"],
         "1.8",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         BOOL,
@@ -205,7 +205,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "jacket",
         &["modelPart_jacket"],
         "1.8",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         BOOL,
@@ -215,7 +215,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "left_sleeve",
         &["modelPart_left_sleeve"],
         "1.8",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         BOOL,
@@ -225,7 +225,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "right_sleeve",
         &["modelPart_right_sleeve"],
         "1.8",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         BOOL,
@@ -235,7 +235,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "left_pants_leg",
         &["modelPart_left_pants_leg"],
         "1.8",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         BOOL,
@@ -245,7 +245,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "right_pants_leg",
         &["modelPart_right_pants_leg"],
         "1.8",
-        "26.3",
+        "26.4",
         "skin_customization",
         true,
         BOOL,
@@ -255,7 +255,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "allow_server_listing",
         &["allowServerListing"],
         "1.18",
-        "26.3",
+        "26.4",
         "online",
         true,
         BOOL,
@@ -265,7 +265,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "realms_notifications",
         &["realmsNotifications"],
         "1.8.9",
-        "26.3",
+        "26.4",
         "online",
         true,
         BOOL,
@@ -275,7 +275,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "hide_server_address",
         &["hideServerAddress"],
         "1.3.2",
-        "26.3",
+        "26.4",
         "online",
         true,
         BOOL,
@@ -305,7 +305,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "extra_telemetry",
         &["telemetryOptInExtra"],
         "1.19.3",
-        "26.3",
+        "26.4",
         "online",
         true,
         BOOL,
@@ -315,7 +315,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "in_game_notifications",
         &["inGameNotification"],
         "26.2",
-        "26.3",
+        "26.4",
         "online",
         true,
         BOOL,
@@ -325,7 +325,7 @@ const GENERAL_SETTINGS: &[SupportedSetting] = &[
         "share_presence",
         &["sharePresence"],
         "26.2",
-        "26.3",
+        "26.4",
         "online",
         true,
         SettingEditor::Enum(SHARE_PRESENCE),
@@ -448,5 +448,46 @@ pub(super) fn custom_setting_editor() -> GameOptionEditorDefinition {
         step: None,
         unit: None,
         choices: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn includes_26_4_settings_and_key_rename() {
+        let dxgi = setting_by_id("prefer_dxgi_present").unwrap();
+        assert!(dxgi.keys.contains(&"preferDXGIPresent"));
+        assert!(setting_available_for_version(dxgi, "26.4"));
+        assert!(!setting_available_for_version(dxgi, "26.3"));
+
+        let fog = setting_by_id("improved_fog").unwrap();
+        assert!(fog.keys.contains(&"improvedFog"));
+        assert!(setting_available_for_version(fog, "26.4"));
+
+        let repeat = setting_by_id("key.repeat_recipe_or_trade").unwrap();
+        assert!(repeat.keys.contains(&"key_key.repeatRecipeOrTrade"));
+        assert!(setting_available_for_version(repeat, "26.4"));
+
+        let social = setting_by_id("key.social_interactions").unwrap();
+        assert_eq!(
+            target_key_for_version(social, "26.3"),
+            Some("key_key.socialInteractions")
+        );
+        assert_eq!(
+            target_key_for_version(social, "26.4"),
+            Some("key_key.otherPlayers")
+        );
+
+        for key in [
+            "preferDXGIPresent",
+            "improvedFog",
+            "key_key.repeatRecipeOrTrade",
+            "key_key.otherPlayers",
+            "key_key.debug.environmentAttributeOptions",
+        ] {
+            assert!(is_never_sync_key(key));
+        }
     }
 }
