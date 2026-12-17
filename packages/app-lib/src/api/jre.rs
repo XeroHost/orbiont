@@ -1184,7 +1184,7 @@ mod tests {
     #[cfg(unix)]
     fn write_octal(field: &mut [u8], value: u64) {
         let width = field.len() - 1;
-        let text = format!("{:0width$o}", value, width = width);
+        let text = format!("{value:0width$o}");
         field[..width].copy_from_slice(text.as_bytes());
         field[width] = 0;
     }
