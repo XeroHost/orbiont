@@ -26,6 +26,16 @@ pub async fn handle_url(sublink: &str) -> crate::Result<CommandPayload> {
         Some(("modpack", id)) => {
             CommandPayload::InstallModpack { id: id.to_string() }
         }
+        // /join/{name}   -    Shows an invitation to a server made with Fogat
+        Some(("join", link)) => {
+            if let Err(error) = crate::api::invitation::check_link(link) {
+                emit_warning(&error.to_string()).await?;
+                return Err(error);
+            }
+            CommandPayload::JoinInvitation {
+                link: link.to_string(),
+            }
+        }
         // /launch/instance/{id}   -    Launches an instance
         Some(("launch", rest)) if rest.starts_with("instance/") => {
             let raw = rest.trim_start_matches("instance/");

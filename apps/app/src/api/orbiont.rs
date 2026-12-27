@@ -8,6 +8,7 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             orbiont_convert_curseforge_pack,
             orbiont_download_curseforge_file,
             orbiont_import_curseforge_file,
+            orbiont_open_invitation,
         ])
         .build()
 }
@@ -67,4 +68,13 @@ pub async fn orbiont_download_curseforge_file(
     let path =
         theseus::orbiont::download_curseforge_file(mod_id, file_id).await?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Reads an invitation to a server and prepares its modpack. It installs
+/// nothing: the player decides after seeing it.
+#[tauri::command]
+pub async fn orbiont_open_invitation(
+    link: String,
+) -> Result<Option<theseus::invitation::InvitationPreview>> {
+    Ok(theseus::invitation::open(&link).await?)
 }

@@ -5,6 +5,7 @@ pub mod curseforge_pack;
 pub mod debug_info;
 pub mod handler;
 pub mod instance;
+pub mod invitation;
 pub mod jre;
 pub mod logs;
 pub mod metadata;

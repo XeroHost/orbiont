@@ -230,6 +230,13 @@ function deserialize_COMMAND_PAYLOAD(d) {
                 path: d.deserialize_string()
             }
         };
+    case 5:
+        return {
+            tag: "JoinInvitation",
+            value: {
+                link: d.deserialize_string()
+            }
+        };
     default:
         throw "variant not implemented"
     }

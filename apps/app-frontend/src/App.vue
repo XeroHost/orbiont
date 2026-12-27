@@ -50,6 +50,7 @@ import MinecraftAuthErrorModal from '@/components/ui/minecraft-auth-error-modal/
 import MinecraftRequiredModal from '@/components/ui/minecraft-required-modal/MinecraftRequiredModal.vue'
 import MinecraftEditionSelector from '@/components/ui/MinecraftEditionSelector.vue'
 import AppSettingsModal from '@/components/ui/modal/AppSettingsModal.vue'
+import InvitationModal from '@/components/ui/modal/InvitationModal.vue'
 import LaunchLinkConfirmModal from '@/components/ui/modal/LaunchLinkConfirmModal.vue'
 import ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyInstalledModal.vue'
 import NavButton from '@/components/ui/NavButton.vue'
@@ -90,6 +91,7 @@ import {
 	install_job_retry,
 } from '@/helpers/install'
 import { get as getInstance, run } from '@/helpers/instance'
+import { accept_invitation } from '@/helpers/invitation'
 import { maxMemoryQueryOptions } from '@/helpers/jre.js'
 import { mergeUrlQuery, parseModrinthLink } from '@/helpers/project-links.ts'
 import {
@@ -771,6 +773,7 @@ async function prepareCreationProjectInstall(projectId, projectType) {
 
 const modInstallModal = ref()
 const launchLinkConfirmModal = ref()
+const invitationModal = ref()
 const modpackAlreadyInstalledModal = ref()
 const contentInstallModpackAlreadyInstalledModal = ref()
 const incompatibilityWarningModal = ref()
@@ -869,6 +872,9 @@ async function handleCommand(e) {
 				await install_create_modpack_instance(location).catch(handleError)
 			}
 		}
+	} else if (e.event === 'JoinInvitation') {
+		const invitation = await invitationModal.value?.ask(e.link)
+		if (invitation) await accept_invitation(appEvents, invitation).catch(handleError)
 	} else if (e.event === 'LaunchInstance') {
 		const instance = await getInstance(e.id).catch(handleError)
 		if (!instance || instance.quarantined) return
@@ -1560,6 +1566,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	<PopupNotificationPanel :has-sidebar="sidebarVisible" />
 	<ErrorModal ref="errorModal" />
 	<LaunchLinkConfirmModal ref="launchLinkConfirmModal" />
+	<InvitationModal ref="invitationModal" />
 	<MinecraftAuthErrorModal ref="minecraftAuthErrorModal" />
 	<MinecraftRequiredModal ref="minecraftRequiredModal" />
 	<ContentInstallModal

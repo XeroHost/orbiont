@@ -414,6 +414,7 @@ fn main() {
                         "orbiont_convert_curseforge_pack",
                         "orbiont_download_curseforge_file",
                         "orbiont_import_curseforge_file",
+                        "orbiont_open_invitation",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

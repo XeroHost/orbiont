@@ -381,6 +381,10 @@ pub enum CommandPayload {
         // run or install .mrpack
         path: String,
     },
+    JoinInvitation {
+        // a server made with Fogat: its name, or the whole invitation
+        link: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone)]
