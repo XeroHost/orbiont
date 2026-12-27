@@ -125,7 +125,6 @@ url = { workspace = true, features = ["serde"] }
 urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4"] }
 whoami = { workspace = true }
-zbus = { workspace = true }
 zip = { workspace = true }
 
 [build-dependencies]
@@ -134,6 +133,7 @@ dunce = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { workspace = true, features = ["crypto-rust", "sync-secret-service"] }
+zbus = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cidre = { workspace = true, features = ["blocks", "nw"] }
